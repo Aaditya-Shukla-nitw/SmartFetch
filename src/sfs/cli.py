@@ -1,0 +1,208 @@
+"""Typer CLI for visual semantic image indexing, search, live watching, and API serving."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+from rich.table import Table
+
+from sfs.config import Settings
+from sfs.container import SfsContainer
+from sfs.core.types import SearchQuery
+
+app = typer.Typer(
+    name="sfs",
+    help="NextGenFileSystem — Pure Visual Semantic Image Search",
+    no_args_is_help=True,
+)
+console = Console()
+
+
+def _build_container(data_dir: Optional[Path] = None, on_event=None) -> SfsContainer:
+    settings = Settings(data_dir=data_dir) if data_dir else Settings()
+    return SfsContainer(settings=settings, on_watcher_event=on_event)
+
+
+@app.command("index")
+def cmd_index(
+    folder: Path = typer.Argument(..., exists=True, file_okay=False, dir_okay=True),
+    recursive: bool = typer.Option(True, "--recursive/--no-recursive"),
+    force: bool = typer.Option(False, "--force", help="Re-index even unchanged images"),
+    batch_size: Optional[int] = typer.Option(None, "--batch-size", "-b", min=1, max=128),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Index all supported images inside a folder using visual embeddings."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        canon = container.platform.normalize_path(folder)
+        console.print(f"[bold cyan]Indexing images in:[/bold cyan] {canon}")
+        t0 = time.perf_counter()
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TextColumn("{task.completed}/{task.total}"),
+            TimeElapsedColumn(),
+            console=console,
+        ) as progress:
+            task_id = progress.add_task("Scanning images...", total=None)
+
+            def _on_step(idx: int, total: int, fpath: Path, outcome: str) -> None:
+                progress.update(
+                    task_id,
+                    total=total,
+                    completed=idx,
+                    description=f"[{outcome}] {fpath.name[:42]}",
+                )
+
+            summary = container.pipeline.index_directory(
+                canon,
+                recursive=recursive,
+                force=force,
+                batch_size=batch_size,
+                on_progress=_on_step,
+            )
+
+        elapsed = max(0.001, time.perf_counter() - t0)
+        rate = summary["total"] / elapsed
+        console.print(
+            Panel.fit(
+                f"Total discovered: [bold]{summary['total']}[/bold] in [cyan]{elapsed:.2f}s[/cyan] ({rate:.1f} images/sec)\n"
+                f"Indexed: [green]{summary['indexed']}[/green] (Deduplicated: {summary.get('deduplicated', 0)})  |  "
+                f"Skipped: [yellow]{summary['skipped']}[/yellow]  |  "
+                f"Failed: [red]{summary['failed']}[/red]\n"
+                f"DB location: [dim]{container.settings.db_path}[/dim]",
+                title="Index Complete",
+            )
+        )
+    finally:
+        container.close()
+
+
+@app.command("search")
+def cmd_search(
+    query: str = typer.Argument(..., help="Describe what you are looking for visually"),
+    limit: int = typer.Option(10, "--limit", "-n", min=1, max=100),
+    prefix: Optional[str] = typer.Option(None, "--prefix", "-p"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Search indexed images purely by visual semantic similarity."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        t0 = time.perf_counter()
+        results = container.search_engine.search(
+            SearchQuery(query=query, limit=limit, path_prefix=prefix)
+        )
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+        if not results:
+            console.print(f"[yellow]No indexed images found for:[/yellow] {query!r}")
+            return
+
+        table = Table(
+            title=f"Visual Matches for {query!r} ({len(results)} hits in {elapsed_ms:.1f} ms)",
+            show_lines=True,
+        )
+        table.add_column("#", justify="right", style="dim", width=3)
+        table.add_column("Similarity", justify="right", style="cyan", width=10)
+        table.add_column("Image Path", overflow="fold")
+
+        for idx, hit in enumerate(results, start=1):
+            table.add_row(
+                str(idx),
+                f"{hit.similarity:.4f}",
+                f"[bold]{hit.filename}[/bold]\n[green]{hit.path}[/green]",
+            )
+        console.print(table)
+    finally:
+        container.close()
+
+
+@app.command("status")
+def cmd_status(data_dir: Optional[Path] = typer.Option(None, "--data-dir")) -> None:
+    """Display indexed image counts and registered watched directories."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        st = container.pipeline.get_status()
+        roots_str = (
+            "\n".join(f"  - [{r.id}] {r.path} (recursive={r.recursive})" for r in st.watched_roots)
+            or "  (none)"
+        )
+        console.print(
+            Panel.fit(
+                f"Database: [cyan]{container.settings.db_path}[/cyan]\n"
+                f"Indexed Files: [bold]{st.total_indexed_files}[/bold]  |  "
+                f"Unique Contents: [bold]{st.total_unique_contents}[/bold]\n"
+                f"Watched Roots:\n{roots_str}",
+                title="NextGenFileSystem Status",
+            )
+        )
+    finally:
+        container.close()
+
+
+@app.command("reconcile")
+def cmd_reconcile(data_dir: Optional[Path] = typer.Option(None, "--data-dir")) -> None:
+    """Reconcile offline moves, renames, edits, and deletions across all watched roots."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        summary = container.reconciler.reconcile_all_roots()
+        console.print(f"[green]Reconciliation complete:[/green] {summary}")
+    finally:
+        container.close()
+
+
+@app.command("watch")
+def cmd_watch(
+    folder: Optional[Path] = typer.Argument(None, exists=True, file_okay=False, dir_okay=True),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Watch registered (or specified) folder live, syncing moves/renames without re-embedding."""
+
+    def _log_event(kind: str, src: str, dst: str | None) -> None:
+        if dst:
+            console.print(f"[cyan][{kind}][/cyan] {src} -> [bold green]{dst}[/bold green] (zero re-embed)")
+        else:
+            console.print(f"[yellow][{kind}][/yellow] {src}")
+
+    container = _build_container(data_dir=data_dir, on_event=_log_event)
+    try:
+        if folder is not None:
+            canon = container.platform.normalize_path(folder)
+            container.root_repo.add_root(canon, recursive=True)
+        container.start_background_services(reconcile_on_start=True)
+        roots = [r.path for r in container.root_repo.list_roots()]
+        console.print(f"[bold green]Watching {len(roots)} root(s). Press Ctrl+C to stop.[/bold green]")
+        for r in roots:
+            console.print(f"  • {r}")
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        console.print("\n[dim]Stopping watcher...[/dim]")
+    finally:
+        container.close()
+
+
+@app.command("serve")
+def cmd_serve(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Run the FastAPI server with live filesystem watching."""
+    import uvicorn
+    from sfs.api.app import create_app
+
+    settings = Settings(data_dir=data_dir) if data_dir else Settings()
+    fastapi_app = create_app(settings=settings)
+    uvicorn.run(fastapi_app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    app()
