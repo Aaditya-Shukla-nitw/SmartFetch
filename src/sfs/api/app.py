@@ -40,6 +40,14 @@ def create_app(
                 name="sfs-startup-reconcile",
                 daemon=True,
             ).start()
+        # Preload the lightweight search text model in the background so first search is instant
+        preload_fn = getattr(active_container.vision_embedder, "preload_search_model", None)
+        if callable(preload_fn):
+            threading.Thread(
+                target=preload_fn,
+                name="sfs-preload-search",
+                daemon=True,
+            ).start()
         try:
             yield
         finally:

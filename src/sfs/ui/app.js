@@ -105,12 +105,25 @@ async function refreshStatusAndRoots() {
   try {
     const status = await apiJson("/api/status");
     const busy = status.queued > 0 || Boolean(status.current_file);
+    const searchReady = status.search_ready !== false;
 
-    el.statusDot.className = `status-dot ${busy ? "busy" : "idle"}`;
-    el.statusTitle.textContent = busy
-      ? `Indexing (${status.queued} queued)`
-      : "Index Ready";
+    if (busy) {
+      el.statusDot.className = "status-dot busy";
+      el.statusTitle.textContent = `Indexing (${status.queued} queued)`;
+    } else if (!searchReady) {
+      el.statusDot.className = "status-dot busy";
+      el.statusTitle.textContent = "Loading Search Model...";
+    } else {
+      el.statusDot.className = "status-dot idle";
+      el.statusTitle.textContent = "Search Ready";
+    }
     el.statusMeta.textContent = `${status.total_indexed_files} images (${status.total_unique_contents} unique)`;
+
+    if (!searchReady && !el.searchSummary.textContent) {
+      el.searchSummary.textContent = "Warming up search model...";
+    } else if (searchReady && el.searchSummary.textContent === "Warming up search model...") {
+      el.searchSummary.textContent = "Search ready";
+    }
 
     if (status.current_file) {
       const name = status.current_file.split(/[\\/]/).pop();
@@ -124,9 +137,9 @@ async function refreshStatusAndRoots() {
     renderRoots();
     renderFolderFilter();
 
-    // Poll faster while actively indexing, slower when idle
+    // Poll fast while indexing or loading search model, slower once ready
     clearTimeout(state.statusTimer);
-    state.statusTimer = setTimeout(refreshStatusAndRoots, busy ? 1200 : 5000);
+    state.statusTimer = setTimeout(refreshStatusAndRoots, (busy || !searchReady) ? 800 : 5000);
   } catch {
     el.statusTitle.textContent = "Backend Offline";
     el.statusDot.className = "status-dot";

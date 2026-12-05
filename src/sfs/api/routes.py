@@ -186,18 +186,25 @@ async def reveal_file_in_explorer(file_id: int, request: Request) -> dict[str, A
 
 
 def _pick_folder_native() -> str | None:
-    """Open a native OS folder picker dialog using Python's built-in tkinter."""
-    import tkinter as tk
-    from tkinter import filedialog
+    """Open a native Windows folder picker in a dedicated subprocess (avoids Tcl thread crash)."""
+    import sys
 
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
-    try:
-        chosen = filedialog.askdirectory(title="Select Folder to Index")
-        return chosen if chosen else None
-    finally:
-        root.destroy()
+    script = (
+        "import tkinter as tk; from tkinter import filedialog; "
+        "r = tk.Tk(); r.withdraw(); r.attributes('-topmost', True); "
+        "p = filedialog.askdirectory(title='Select Folder to Index'); "
+        "r.destroy(); print(p or '', end='')"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "Folder dialog exited with error")
+    chosen = proc.stdout.strip()
+    return chosen if chosen else None
 
 
 @router.post("/dialog/pick-folder")

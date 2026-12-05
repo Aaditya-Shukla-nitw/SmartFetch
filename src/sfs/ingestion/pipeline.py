@@ -143,6 +143,7 @@ class IndexingPipeline:
     def get_status(self) -> IndexStatus:
         counts = self.file_repo.get_counts()
         roots = self.root_repo.list_roots()
+        search_ready = bool(getattr(self.vision_embedder, "is_search_ready", True))
         with self._stats_lock:
             return IndexStatus(
                 queued=self._queue.qsize(),
@@ -155,6 +156,7 @@ class IndexingPipeline:
                 current_file=self._current_file,
                 total_indexed_files=counts["files"],
                 total_unique_contents=counts["contents"],
+                search_ready=search_ready,
                 watched_roots=roots,
             )
 
