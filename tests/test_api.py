@@ -47,3 +47,20 @@ async def test_fastapi_endpoints_end_to_end(
         r_detail = await client.get(f"/api/files/{top['file_id']}")
         assert r_detail.status_code == 200
         assert r_detail.json()["file"]["id"] == top["file_id"]
+
+        # GUI static HTML, JS, CSS, thumbnail, and full-image preview endpoints
+        r_index = await client.get("/")
+        assert r_index.status_code == 200
+        assert "NextGenFS" in r_index.text
+
+        r_js = await client.get("/static/app.js")
+        assert r_js.status_code == 200
+
+        r_thumb = await client.get(f"/api/files/{top['file_id']}/thumbnail?size=160")
+        assert r_thumb.status_code == 200
+        assert r_thumb.headers["content-type"] == "image/jpeg"
+        assert len(r_thumb.content) > 200
+
+        r_img = await client.get(f"/api/files/{top['file_id']}/image")
+        assert r_img.status_code == 200
+        assert len(r_img.content) > 200

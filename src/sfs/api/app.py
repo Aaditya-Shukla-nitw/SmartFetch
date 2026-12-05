@@ -1,14 +1,19 @@
-"""FastAPI application factory with background watcher and worker lifecycle."""
+"""FastAPI application factory serving both the REST API and the Desktop GUI."""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from sfs.api.routes import router
 from sfs.config import Settings
 from sfs.container import SfsContainer
+
+_UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
 
 def create_app(
@@ -38,7 +43,7 @@ def create_app(
     app = FastAPI(
         title="NextGenFileSystem API",
         version="0.1.0",
-        description="Privacy-first local Semantic File System backend (Images + PDFs)",
+        description="Local privacy-first Visual Semantic Image Search & Desktop GUI",
         lifespan=lifespan,
     )
     app.add_middleware(
@@ -48,4 +53,12 @@ def create_app(
         allow_headers=["*"],
     )
     app.include_router(router)
+
+    if _UI_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(_UI_DIR)), name="ui-static")
+
+        @app.get("/", include_in_schema=False)
+        async def serve_gui_index() -> FileResponse:
+            return FileResponse(str(_UI_DIR / "index.html"))
+
     return app

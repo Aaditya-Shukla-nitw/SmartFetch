@@ -195,13 +195,56 @@ def cmd_serve(
     port: int = typer.Option(8765, "--port"),
     data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
 ) -> None:
-    """Run the FastAPI server with live filesystem watching."""
+    """Run the FastAPI server + Web GUI with live filesystem watching."""
     import uvicorn
     from sfs.api.app import create_app
 
     settings = Settings(data_dir=data_dir) if data_dir else Settings()
     fastapi_app = create_app(settings=settings)
     uvicorn.run(fastapi_app, host=host, port=port)
+
+
+def _open_standalone_window(url: str) -> None:
+    """Launch Edge or Chrome in --app standalone window mode (falls back to default browser)."""
+    import shutil
+    import subprocess
+    import webbrowser
+
+    candidates = [
+        shutil.which("msedge"),
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        shutil.which("chrome"),
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    ]
+    for exe in candidates:
+        if exe and Path(exe).is_file():
+            subprocess.Popen([exe, f"--app={url}", "--window-size=1220,780"])
+            return
+    webbrowser.open(url)
+
+
+@app.command("gui")
+def cmd_gui(
+    port: int = typer.Option(8765, "--port"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Launch NextGenFileSystem in its own desktop window."""
+    import threading
+    import uvicorn
+    from sfs.api.app import create_app
+
+    url = f"http://127.0.0.1:{port}"
+    console.print(f"[bold cyan]Launching NextGenFS GUI at[/bold cyan] {url}")
+
+    def _delayed_open() -> None:
+        time.sleep(1.0)
+        _open_standalone_window(url)
+
+    threading.Thread(target=_delayed_open, daemon=True).start()
+    settings = Settings(data_dir=data_dir) if data_dir else Settings()
+    fastapi_app = create_app(settings=settings)
+    uvicorn.run(fastapi_app, host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":

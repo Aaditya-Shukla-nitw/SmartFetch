@@ -1,10 +1,16 @@
-"""REST API routes powering search, root management, status, and file inspection."""
+"""REST API routes powering search, thumbnails, previews, folder picker, and root management."""
 
 from __future__ import annotations
 
+import io
+import os
+import subprocess
 from pathlib import Path
 from typing import Any
+
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse, Response
+from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 from sfs.container import SfsContainer
@@ -108,3 +114,99 @@ async def get_file_details(file_id: int, request: Request) -> dict[str, Any]:
     if rec is None:
         raise HTTPException(status_code=404, detail=f"File {file_id} not found")
     return {"file": rec}
+
+
+@router.get("/files/{file_id}/thumbnail")
+async def get_file_thumbnail(
+    file_id: int,
+    request: Request,
+    size: int = Query(default=240, ge=48, le=1024),
+) -> Response:
+    """Return a fast, EXIF-oriented JPEG thumbnail for list & preview cards."""
+    container = _get_container(request)
+    rec = container.file_repo.get_by_id(file_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"File {file_id} not found")
+    p = Path(rec.path)
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="Image file missing on disk")
+
+    try:
+        with Image.open(p) as raw:
+            if raw.format == "JPEG" and max(raw.size) > size * 2:
+                raw.draft("RGB", (size * 2, size * 2))
+            img = ImageOps.exif_transpose(raw).convert("RGB")
+            img.thumbnail((size, size), Image.Resampling.BILINEAR)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=84, optimize=True)
+            return Response(
+                content=buf.getvalue(),
+                media_type="image/jpeg",
+                headers={"Cache-Control": "public, max-age=3600"},
+            )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Could not render thumbnail: {exc}") from exc
+
+
+@router.get("/files/{file_id}/image")
+async def get_full_image(file_id: int, request: Request) -> FileResponse:
+    """Serve the full-resolution image for the main preview pane."""
+    container = _get_container(request)
+    rec = container.file_repo.get_by_id(file_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"File {file_id} not found")
+    p = Path(rec.path)
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail="Image file missing on disk")
+    return FileResponse(str(p), headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.post("/files/{file_id}/open")
+async def open_file_in_os(file_id: int, request: Request) -> dict[str, Any]:
+    """Open the image in the system default photo viewer."""
+    container = _get_container(request)
+    rec = container.file_repo.get_by_id(file_id)
+    if rec is None or not Path(rec.path).is_file():
+        raise HTTPException(status_code=404, detail="Image file not found")
+    if os.name == "nt":
+        os.startfile(rec.path)
+    return {"opened": True, "path": rec.path}
+
+
+@router.post("/files/{file_id}/reveal")
+async def reveal_file_in_explorer(file_id: int, request: Request) -> dict[str, Any]:
+    """Open Windows File Explorer with the image highlighted."""
+    container = _get_container(request)
+    rec = container.file_repo.get_by_id(file_id)
+    if rec is None or not Path(rec.path).is_file():
+        raise HTTPException(status_code=404, detail="Image file not found")
+    if os.name == "nt":
+        subprocess.Popen(["explorer", "/select,", rec.path])
+    return {"revealed": True, "path": rec.path}
+
+
+def _pick_folder_native() -> str | None:
+    """Open a native OS folder picker dialog using Python's built-in tkinter."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    try:
+        chosen = filedialog.askdirectory(title="Select Folder to Index")
+        return chosen if chosen else None
+    finally:
+        root.destroy()
+
+
+@router.post("/dialog/pick-folder")
+async def pick_folder_dialog() -> dict[str, str | None]:
+    """Launch a native Windows folder selection dialog for the GUI."""
+    import anyio
+
+    try:
+        chosen = await anyio.to_thread.run_sync(_pick_folder_native)
+        return {"path": chosen}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Folder picker unavailable: {exc}") from exc
