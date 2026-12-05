@@ -230,18 +230,25 @@ def cmd_gui(
     data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
 ) -> None:
     """Launch NextGenFileSystem in its own desktop window."""
+    import socket
     import threading
     import uvicorn
     from sfs.api.app import create_app
 
     url = f"http://127.0.0.1:{port}"
-    console.print(f"[bold cyan]Launching NextGenFS GUI at[/bold cyan] {url}")
+    console.print(f"[bold cyan]Starting NextGenFS GUI at[/bold cyan] {url} ...")
 
-    def _delayed_open() -> None:
-        time.sleep(1.0)
-        _open_standalone_window(url)
+    def _wait_and_open() -> None:
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                    _open_standalone_window(url)
+                    return
+            except OSError:
+                time.sleep(0.15)
 
-    threading.Thread(target=_delayed_open, daemon=True).start()
+    threading.Thread(target=_wait_and_open, daemon=True).start()
     settings = Settings(data_dir=data_dir) if data_dir else Settings()
     fastapi_app = create_app(settings=settings)
     uvicorn.run(fastapi_app, host="127.0.0.1", port=port, log_level="warning")

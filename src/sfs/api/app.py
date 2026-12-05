@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -30,10 +31,15 @@ def create_app(
         active_container = container or SfsContainer(settings=settings)
         app.state.container = active_container
         active_container.pipeline.start_worker()
-        if reconcile_on_start:
-            active_container.reconciler.reconcile_all_roots()
         if start_watcher:
             active_container.monitor.start()
+        if reconcile_on_start:
+            # Run offline reconciliation in the background so the server binds port 8765 immediately
+            threading.Thread(
+                target=active_container.reconciler.reconcile_all_roots,
+                name="sfs-startup-reconcile",
+                daemon=True,
+            ).start()
         try:
             yield
         finally:
