@@ -328,6 +328,134 @@ QProgressBar.panelProgressBar::chunk {{
     background-color: {COLOR_ACCENT};
     border-radius: 3px;
 }}
+
+/* --- Phase 2: Find / Search Results, Filter Pills, List Rows & Image Cards --- */
+QLineEdit#FindSearchInput {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER_STRONG};
+    border-radius: 9px;
+    color: {COLOR_TEXT};
+    font-size: 14px;
+    padding: 8px 14px;
+}}
+QLineEdit#FindSearchInput:focus {{
+    border: 1.5px solid {COLOR_ACCENT};
+}}
+QPushButton.filterPill {{
+    background-color: {COLOR_SURFACE};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 15px;
+    color: {COLOR_TEXT_SECONDARY};
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5px 13px;
+}}
+QPushButton.filterPill:hover {{
+    background-color: {COLOR_HOVER};
+    color: {COLOR_TEXT};
+}}
+QPushButton.filterPill[active="true"] {{
+    background-color: {COLOR_ACCENT_SOFT};
+    border-color: {COLOR_ACCENT_BORDER};
+    color: {COLOR_ACCENT};
+    font-weight: 600;
+}}
+QPushButton.viewToggleBtn {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 6px;
+    color: {COLOR_TEXT_SECONDARY};
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+}}
+QPushButton.viewToggleBtn[active="true"] {{
+    background-color: {COLOR_ACCENT_SOFT};
+    border-color: {COLOR_ACCENT_BORDER};
+    color: {COLOR_ACCENT};
+}}
+QFrame.resultRow {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 9px;
+}}
+QFrame.resultRow:hover {{
+    background-color: #F8FAFF;
+    border-color: {COLOR_ACCENT_BORDER};
+}}
+QFrame.resultRow[selected="true"] {{
+    background-color: {COLOR_ACCENT_SOFT};
+    border-color: {COLOR_ACCENT};
+}}
+QFrame.imageCard {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 10px;
+}}
+QFrame.imageCard:hover {{
+    background-color: #F8FAFF;
+    border-color: {COLOR_ACCENT_BORDER};
+}}
+QFrame.imageCard[selected="true"] {{
+    background-color: {COLOR_ACCENT_SOFT};
+    border-color: {COLOR_ACCENT};
+}}
+QLabel.resultTitle {{
+    color: {COLOR_TEXT};
+    font-size: 13px;
+    font-weight: 600;
+}}
+QLabel.resultMeta {{
+    color: {COLOR_TEXT_MUTED};
+    font-size: 11.5px;
+}}
+QLabel.resultSnippet {{
+    color: {COLOR_TEXT_SECONDARY};
+    font-size: 12px;
+}}
+QLabel.typeBadge {{
+    background-color: {COLOR_SURFACE};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 5px;
+    color: {COLOR_TEXT_SECONDARY};
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 6px;
+}}
+QLabel.typeBadge[kind="pdf"] {{
+    background-color: #FEF2F2;
+    border-color: #FECACA;
+    color: #DC2626;
+}}
+QLabel.typeBadge[kind="docx"] {{
+    background-color: #EFF6FF;
+    border-color: #BFDBFE;
+    color: #1D4ED8;
+}}
+QLabel.typeBadge[kind="ocr"] {{
+    background-color: #F0FDF4;
+    border-color: #BBF7D0;
+    color: #15803D;
+}}
+QLabel.typeBadge[kind="image"] {{
+    background-color: #FFFBEB;
+    border-color: #FDE68A;
+    color: #B45309;
+}}
+QPushButton.rowActionBtn {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 6px;
+    color: {COLOR_TEXT_SECONDARY};
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 9px;
+}}
+QPushButton.rowActionBtn:hover {{
+    background-color: {COLOR_ACCENT_SOFT};
+    border-color: {COLOR_ACCENT_BORDER};
+    color: {COLOR_ACCENT};
+}}
 QScrollArea {{
     background: transparent;
     border: none;

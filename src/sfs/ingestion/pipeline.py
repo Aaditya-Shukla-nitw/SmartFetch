@@ -516,8 +516,6 @@ class IndexingPipeline:
     ) -> dict[str, int]:
         canon_root = self.platform.normalize_path(folder)
         root_rec = self.root_repo.add_root(canon_root, recursive=recursive)
-        with self._stats_lock:
-            self._cancelled_roots.discard(root_rec.id)
         files = self.discover_files(canon_root, recursive=recursive)
         return self.index_paths(
             files,
