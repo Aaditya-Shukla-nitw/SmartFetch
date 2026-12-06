@@ -48,6 +48,24 @@ const el = {
   vfQueryInput: document.getElementById("vfQueryInput"),
   vfTopKSelect: document.getElementById("vfTopKSelect"),
   vfoldersList: document.getElementById("vfoldersList"),
+  docSearchForm: document.getElementById("docSearchForm"),
+  docSearchInput: document.getElementById("docSearchInput"),
+  docStatusSummary: document.getElementById("docStatusSummary"),
+  btnAddDocFolder: document.getElementById("btnAddDocFolder"),
+  docFoldersBar: document.getElementById("docFoldersBar"),
+  docEmptyState: document.getElementById("docEmptyState"),
+  docResultsList: document.getElementById("docResultsList"),
+  docReaderPlaceholder: document.getElementById("docReaderPlaceholder"),
+  docReaderContent: document.getElementById("docReaderContent"),
+  docReaderBadge: document.getElementById("docReaderBadge"),
+  docReaderPages: document.getElementById("docReaderPages"),
+  docReaderText: document.getElementById("docReaderText"),
+  docReaderFilename: document.getElementById("docReaderFilename"),
+  docReaderPath: document.getElementById("docReaderPath"),
+  docReaderMeta: document.getElementById("docReaderMeta"),
+  btnOpenDoc: document.getElementById("btnOpenDoc"),
+  btnRevealDoc: document.getElementById("btnRevealDoc"),
+  btnCopyDocPath: document.getElementById("btnCopyDocPath"),
   toast: document.getElementById("toast"),
 };
 
@@ -87,6 +105,8 @@ function switchView(viewName) {
     refreshStatusAndRoots();
   } else if (viewName === "collections") {
     refreshVirtualFolders();
+  } else if (viewName === "docs") {
+    refreshDocsStatus();
   }
 }
 
@@ -502,3 +522,207 @@ el.vfolderForm.addEventListener("submit", async (e) => {
 
 // Initial load
 refreshStatusAndRoots();
+
+// --- Separate Documents & OCR Workspace ---
+
+const docState = {
+  results: [],
+  selectedIndex: -1,
+  pollTimer: null,
+};
+
+async function refreshDocsStatus() {
+  try {
+    const st = await apiJson("/api/docs/status");
+    const ocrLabel = st.ocr_available ? "WinRT OCR ready" : "OCR unavailable";
+    if (st.indexing) {
+      el.docStatusSummary.textContent = `Indexing documents (${st.processed} done): ${st.current_file || "..."}`;
+      if (!docState.pollTimer) {
+        docState.pollTimer = setInterval(refreshDocsStatus, 1500);
+      }
+    } else {
+      if (docState.pollTimer) {
+        clearInterval(docState.pollTimer);
+        docState.pollTimer = null;
+      }
+      el.docStatusSummary.textContent = `${st.total_docs} docs (${st.total_chunks} chunks) • ${ocrLabel}`;
+    }
+
+    const roots = st.doc_roots || [];
+    if (!roots.length) {
+      el.docFoldersBar.classList.add("hidden");
+      el.docFoldersBar.innerHTML = "";
+    } else {
+      el.docFoldersBar.classList.remove("hidden");
+      el.docFoldersBar.innerHTML = "";
+      for (const r of roots) {
+        const chip = document.createElement("span");
+        chip.className = "doc-folder-chip";
+        const label = document.createElement("span");
+        label.textContent = `📁 ${r.path}`;
+        const rm = document.createElement("button");
+        rm.title = "Remove document folder";
+        rm.textContent = "×";
+        rm.addEventListener("click", async () => {
+          await apiJson(`/api/docs/roots/${r.id}`, { method: "DELETE" });
+          showToast("Removed document folder");
+          refreshDocsStatus();
+        });
+        chip.append(label, rm);
+        el.docFoldersBar.appendChild(chip);
+      }
+    }
+  } catch (err) {
+    el.docStatusSummary.textContent = `Docs status error: ${err.message}`;
+  }
+}
+
+el.btnAddDocFolder.addEventListener("click", async () => {
+  try {
+    const res = await apiJson("/api/dialog/pick-folder", { method: "POST" });
+    if (!res.path) return;
+    await apiJson("/api/docs/roots", {
+      method: "POST",
+      body: JSON.stringify({ path: res.path, recursive: true, index_immediately: false }),
+    });
+    showToast(`Indexing documents in ${res.path}...`);
+    refreshDocsStatus();
+  } catch (err) {
+    showToast(`Could not add doc folder: ${err.message}`);
+  }
+});
+
+async function runDocSearch() {
+  const q = el.docSearchInput.value.trim();
+  if (!q) return;
+  el.docStatusSummary.textContent = `Searching documents for "${q}"...`;
+  const t0 = performance.now();
+  try {
+    const data = await apiJson(`/api/docs/search?q=${encodeURIComponent(q)}&limit=20`);
+    const ms = Math.round(performance.now() - t0);
+    docState.results = data.results || [];
+    docState.selectedIndex = docState.results.length ? 0 : -1;
+    el.docStatusSummary.textContent = `${docState.results.length} document match(es) in ${ms} ms`;
+    renderDocResults();
+  } catch (err) {
+    showToast(`Document search failed: ${err.message}`);
+  }
+}
+
+function renderDocResults() {
+  if (!docState.results.length) {
+    el.docResultsList.classList.add("hidden");
+    el.docEmptyState.classList.remove("hidden");
+    el.docReaderContent.classList.add("hidden");
+    el.docReaderPlaceholder.classList.remove("hidden");
+    return;
+  }
+
+  el.docEmptyState.classList.add("hidden");
+  el.docResultsList.classList.remove("hidden");
+  el.docResultsList.innerHTML = "";
+
+  docState.results.forEach((hit, idx) => {
+    const card = document.createElement("div");
+    card.className = "doc-card" + (idx === docState.selectedIndex ? " selected" : "");
+
+    const top = document.createElement("div");
+    top.className = "doc-card-top";
+
+    const name = document.createElement("div");
+    name.className = "result-name";
+    name.textContent = hit.filename;
+
+    const badges = document.createElement("div");
+    badges.className = "doc-badges";
+
+    const typePill = document.createElement("span");
+    typePill.className = "doc-pill";
+    typePill.textContent = `${hit.doc_type.replace("_", " ")} • p.${hit.page_num}/${hit.page_count}`;
+
+    const kindPill = document.createElement("span");
+    kindPill.className = `doc-pill ${hit.match_kind}`;
+    kindPill.textContent = hit.match_kind;
+
+    badges.append(typePill, kindPill);
+    top.append(name, badges);
+
+    const snip = document.createElement("div");
+    snip.className = "doc-snippet";
+    snip.textContent = hit.snippet;
+
+    const pathEl = document.createElement("div");
+    pathEl.className = "result-path";
+    pathEl.textContent = hit.path;
+
+    card.append(top, snip, pathEl);
+    card.addEventListener("click", () => selectDocResult(idx));
+    el.docResultsList.appendChild(card);
+  });
+
+  if (docState.selectedIndex >= 0) {
+    selectDocResult(docState.selectedIndex);
+  }
+}
+
+async function selectDocResult(idx) {
+  docState.selectedIndex = idx;
+  const hit = docState.results[idx];
+  if (!hit) return;
+
+  Array.from(el.docResultsList.children).forEach((node, i) => {
+    node.classList.toggle("selected", i === idx);
+  });
+
+  el.docReaderPlaceholder.classList.add("hidden");
+  el.docReaderContent.classList.remove("hidden");
+  el.docReaderBadge.textContent = hit.doc_type.toUpperCase();
+  el.docReaderPages.textContent = `Match on Page ${hit.page_num} of ${hit.page_count}${hit.ocr_pages ? ` (${hit.ocr_pages} OCR)` : ""}`;
+  el.docReaderFilename.textContent = hit.filename;
+  el.docReaderPath.textContent = hit.path;
+  el.docReaderMeta.textContent = `${formatBytes(hit.size_bytes)} • ${formatDate(hit.mtime_ns)}`;
+  el.docReaderText.textContent = "Loading extracted text...";
+
+  try {
+    const detail = await apiJson(`/api/docs/${hit.file_id}`);
+    el.docReaderText.textContent = detail.full_text || "(No text extracted)";
+  } catch (err) {
+    el.docReaderText.textContent = `Could not load text: ${err.message}`;
+  }
+}
+
+el.docSearchForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  runDocSearch();
+});
+
+el.btnOpenDoc.addEventListener("click", async () => {
+  const hit = docState.results[docState.selectedIndex];
+  if (!hit) return;
+  try {
+    await apiJson(`/api/docs/${hit.file_id}/open`, { method: "POST" });
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+el.btnRevealDoc.addEventListener("click", async () => {
+  const hit = docState.results[docState.selectedIndex];
+  if (!hit) return;
+  try {
+    await apiJson(`/api/docs/${hit.file_id}/reveal`, { method: "POST" });
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+el.btnCopyDocPath.addEventListener("click", async () => {
+  const hit = docState.results[docState.selectedIndex];
+  if (!hit) return;
+  try {
+    await navigator.clipboard.writeText(hit.path);
+    showToast("Document path copied");
+  } catch {
+    showToast(hit.path);
+  }
+});

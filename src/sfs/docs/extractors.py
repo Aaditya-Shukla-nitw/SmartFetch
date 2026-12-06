@@ -1,0 +1,193 @@
+"""Document text extraction (pypdfium2, python-docx, plain text) and Windows Native OCR (WinRT)."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import threading
+from pathlib import Path
+from typing import Protocol
+
+from PIL import Image, ImageOps
+
+from sfs.docs.types import ExtractedDocument, ExtractedPage
+
+
+class OcrBackend(Protocol):
+    @property
+    def is_available(self) -> bool: ...
+
+    def ocr_image(self, image: Image.Image) -> str: ...
+
+
+class WinRtOcrBackend:
+    """Zero-download OCR using Windows 10/11 built-in Windows.Media.Ocr engine."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._checked = False
+        self._available = False
+
+    @property
+    def is_available(self) -> bool:
+        if not self._checked:
+            with self._lock:
+                if not self._checked:
+                    try:
+                        from winrt.windows.media.ocr import OcrEngine
+
+                        engine = OcrEngine.try_create_from_user_profile_languages()
+                        self._available = engine is not None
+                    except Exception:
+                        self._available = False
+                    self._checked = True
+        return self._available
+
+    @staticmethod
+    async def _recognize_png_bytes_async(png_bytes: bytes) -> str:
+        from winrt.windows.graphics.imaging import BitmapDecoder
+        from winrt.windows.media.ocr import OcrEngine
+        from winrt.windows.storage.streams import DataWriter, InMemoryRandomAccessStream
+
+        engine = OcrEngine.try_create_from_user_profile_languages()
+        if engine is None:
+            return ""
+
+        stream = InMemoryRandomAccessStream()
+        writer = DataWriter(stream.get_output_stream_at(0))
+        writer.write_bytes(png_bytes)
+        await writer.store_async()
+        await writer.flush_async()
+        writer.detach_stream()
+
+        stream.seek(0)
+        decoder = await BitmapDecoder.create_async(stream)
+        bitmap = await decoder.get_software_bitmap_async()
+        result = await engine.recognize_async(bitmap)
+
+        # Join recognized lines with newlines to preserve reading order
+        lines = [line.text for line in result.lines] if getattr(result, "lines", None) else []
+        if lines:
+            return "\n".join(lines).strip()
+        return (result.text or "").strip()
+
+    def ocr_image(self, image: Image.Image) -> str:
+        if not self.is_available:
+            return ""
+        # Cap dimensions to WinRT OCR's safe ceiling while keeping text crisp
+        img = image.convert("RGB")
+        max_dim = 2600
+        if max(img.width, img.height) > max_dim:
+            img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        png_bytes = buf.getvalue()
+
+        # Run in a dedicated event loop so it's safe inside FastAPI async worker threads too
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(self._recognize_png_bytes_async(png_bytes))
+        finally:
+            loop.close()
+
+
+def extract_pdf(
+    path: Path,
+    ocr_backend: OcrBackend | None = None,
+    *,
+    pdf_ocr_min_chars: int = 30,
+) -> ExtractedDocument:
+    """Extract PDF page-by-page using pypdfium2; auto-fallback to OCR only on scanned pages."""
+    import pypdfium2 as pdfium
+
+    pages: list[ExtractedPage] = []
+    doc = pdfium.PdfDocument(str(path))
+    try:
+        num_pages = len(doc)
+        for idx in range(num_pages):
+            page = doc[idx]
+            try:
+                textpage = page.get_textpage()
+                try:
+                    raw_text = (textpage.get_text_bounded() or "").strip()
+                finally:
+                    textpage.close()
+
+                used_ocr = False
+                if len(raw_text) < pdf_ocr_min_chars and ocr_backend and ocr_backend.is_available:
+                    # Render scanned page at ~144 DPI (scale=2.0) and run OCR
+                    bitmap = page.render(scale=2.0)
+                    try:
+                        pil_img = bitmap.to_pil()
+                    finally:
+                        bitmap.close()
+                    ocr_text = ocr_backend.ocr_image(pil_img)
+                    if len(ocr_text) > len(raw_text):
+                        raw_text = ocr_text
+                        used_ocr = True
+
+                pages.append(ExtractedPage(page_num=idx + 1, text=raw_text, used_ocr=used_ocr))
+            finally:
+                page.close()
+    finally:
+        doc.close()
+
+    return ExtractedDocument(doc_type="pdf", pages=pages)
+
+
+def extract_docx(path: Path) -> ExtractedDocument:
+    """Extract paragraphs and tables from a Word (.docx) document."""
+    import docx
+
+    d = docx.Document(str(path))
+    parts: list[str] = []
+    for p in d.paragraphs:
+        t = p.text.strip()
+        if t:
+            parts.append(t)
+    for table in d.tables:
+        for row in table.rows:
+            cells = [c.text.strip() for c in row.cells if c.text.strip()]
+            if cells:
+                parts.append(" | ".join(cells))
+    return ExtractedDocument(
+        doc_type="docx",
+        pages=[ExtractedPage(page_num=1, text="\n".join(parts), used_ocr=False)],
+    )
+
+
+def extract_plain_text(path: Path) -> ExtractedDocument:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return ExtractedDocument(
+        doc_type="text",
+        pages=[ExtractedPage(page_num=1, text=text, used_ocr=False)],
+    )
+
+
+def extract_ocr_image(path: Path, ocr_backend: OcrBackend | None) -> ExtractedDocument:
+    if ocr_backend is None or not ocr_backend.is_available:
+        return ExtractedDocument(doc_type="image_ocr", pages=[ExtractedPage(page_num=1, text="", used_ocr=False)])
+    with Image.open(path) as img:
+        img = ImageOps.exif_transpose(img)
+        text = ocr_backend.ocr_image(img)
+    return ExtractedDocument(
+        doc_type="image_ocr",
+        pages=[ExtractedPage(page_num=1, text=text, used_ocr=True)],
+    )
+
+
+def extract_document(
+    path: Path,
+    ocr_backend: OcrBackend | None = None,
+    *,
+    pdf_ocr_min_chars: int = 30,
+) -> ExtractedDocument:
+    ext = path.suffix.lower()
+    if ext == ".pdf":
+        return extract_pdf(path, ocr_backend=ocr_backend, pdf_ocr_min_chars=pdf_ocr_min_chars)
+    if ext == ".docx":
+        return extract_docx(path)
+    if ext in {".txt", ".md", ".csv"}:
+        return extract_plain_text(path)
+    return extract_ocr_image(path, ocr_backend=ocr_backend)

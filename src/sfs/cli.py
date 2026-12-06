@@ -22,7 +22,9 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 vfolder_app = typer.Typer(help="Manage saved semantic Collections")
+docs_app = typer.Typer(help="Index and search Documents & OCR (separate from visual photo search)")
 app.add_typer(vfolder_app, name="vfolder")
+app.add_typer(docs_app, name="docs")
 console = Console()
 
 
@@ -311,6 +313,69 @@ def cmd_vfolder_remove(
             console.print(f"[green]Removed virtual folder:[/green] {name}")
         else:
             console.print(f"[yellow]Virtual folder not found:[/yellow] {name}")
+    finally:
+        container.close()
+
+
+@docs_app.command("index")
+def cmd_docs_index(
+    folder: Path = typer.Argument(..., exists=True, file_okay=False, dir_okay=True),
+    recursive: bool = typer.Option(True, "--recursive/--no-recursive"),
+    force: bool = typer.Option(False, "--force"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Index PDFs, DOCX, text files, and scanned document images (separate from photos)."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        canon = container.platform.normalize_path(folder)
+        console.print(f"[bold cyan]Indexing documents in:[/bold cyan] {canon}")
+        t0 = time.perf_counter()
+        summary = container.doc_pipeline.index_directory(canon, recursive=recursive, force=force)
+        elapsed = max(0.001, time.perf_counter() - t0)
+        console.print(
+            Panel.fit(
+                f"Total discovered: [bold]{summary['total']}[/bold] in [cyan]{elapsed:.2f}s[/cyan]\n"
+                f"Indexed: [green]{summary['indexed']}[/green]  |  "
+                f"Duplicates: {summary['deduplicated']}  |  "
+                f"Skipped: [yellow]{summary['skipped']}[/yellow]  |  "
+                f"Empty: {summary['empty']}  |  "
+                f"Failed: [red]{summary['failed']}[/red]",
+                title="Document Indexing Complete",
+            )
+        )
+    finally:
+        container.close()
+
+
+@docs_app.command("search")
+def cmd_docs_search(
+    query: str = typer.Argument(..., help="Search by exact ID/code or natural-language meaning"),
+    limit: int = typer.Option(10, "--limit", "-n", min=1, max=50),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Hybrid search across indexed documents & OCR text."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        t0 = time.perf_counter()
+        results = container.doc_search_engine.search(query, limit=limit)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        if not results:
+            console.print(f"[yellow]No documents matched:[/yellow] {query!r}")
+            return
+        table = Table(
+            title=f"Document Matches for {query!r} ({len(results)} hits in {elapsed_ms:.1f} ms)",
+            show_lines=True,
+        )
+        table.add_column("#", justify="right", style="dim", width=3)
+        table.add_column("Match", style="cyan", width=10)
+        table.add_column("Document & Snippet", overflow="fold")
+        for idx, hit in enumerate(results, start=1):
+            table.add_row(
+                str(idx),
+                f"{hit.match_kind}\np.{hit.page_num}/{hit.page_count}",
+                f"[bold]{hit.filename}[/bold] ({hit.doc_type.upper()})\n[dim]{hit.snippet}[/dim]\n[green]{hit.path}[/green]",
+            )
+        console.print(table)
     finally:
         container.close()
 

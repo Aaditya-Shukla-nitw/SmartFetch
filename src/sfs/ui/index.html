@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NextGenFS — Semantic Image Search</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -31,16 +31,15 @@
           <span class="nav-icon">🗂️</span>
           <span>Collections</span>
         </button>
+        <button class="nav-item" data-view="docs">
+          <span class="nav-icon">📄</span>
+          <span>Docs &amp; OCR</span>
+        </button>
 
         <div class="nav-divider">Upcoming</div>
         <button class="nav-item disabled" disabled title="Planned for Phase 2">
           <span class="nav-icon">✨</span>
           <span>Smart Sort</span>
-          <span class="pill-soon">Soon</span>
-        </button>
-        <button class="nav-item disabled" disabled title="Planned next">
-          <span class="nav-icon">📄</span>
-          <span>Docs &amp; OCR</span>
           <span class="pill-soon">Soon</span>
         </button>
       </nav>
@@ -201,12 +200,78 @@
           </div>
         </div>
       </section>
+
+      <!-- VIEW 4: DOCUMENTS & OCR (COMPLETELY SEPARATE FROM PHOTO SEARCH) -->
+      <section class="view" id="view-docs">
+        <header class="search-header">
+          <form class="search-bar" id="docSearchForm">
+            <span class="search-bar-icon">📄</span>
+            <input
+              id="docSearchInput"
+              type="text"
+              placeholder='Search PDFs, DOCX, notes, or scanned IDs/invoices (e.g. "INV-88412" or "electricity bill")...'
+              autocomplete="off"
+            />
+            <button type="submit" class="btn-primary" id="docSearchBtn">Search Docs</button>
+          </form>
+
+          <div class="search-controls">
+            <span class="search-summary" id="docStatusSummary">Loading documents...</span>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button class="btn-secondary" id="btnAddDocFolder" type="button">+ Add Doc Folder</button>
+            </div>
+          </div>
+
+          <div class="doc-folders-bar hidden" id="docFoldersBar"></div>
+        </header>
+
+        <div class="search-workspace">
+          <div class="results-pane">
+            <div class="empty-state" id="docEmptyState">
+              <div class="empty-icon">📄</div>
+              <h3>Documents &amp; OCR Search</h3>
+              <p>Separate from your photo index. Add a folder of PDFs, Word docs, notes, or scanned documents, then search by exact IDs or meaning.</p>
+            </div>
+            <div class="results-list hidden" id="docResultsList"></div>
+          </div>
+
+          <aside class="preview-pane">
+            <div class="preview-placeholder" id="docReaderPlaceholder">
+              <div class="preview-placeholder-icon">📖</div>
+              <p>Select a document match to read its extracted text and open the file.</p>
+            </div>
+
+            <div class="preview-content hidden" id="docReaderContent">
+              <div class="preview-header">
+                <span class="badge-top" id="docReaderBadge">PDF</span>
+                <span class="preview-score" id="docReaderPages"></span>
+              </div>
+
+              <div class="doc-reader-box">
+                <pre class="doc-reader-text" id="docReaderText"></pre>
+              </div>
+
+              <div class="preview-meta">
+                <div class="preview-filename" id="docReaderFilename"></div>
+                <div class="preview-path" id="docReaderPath"></div>
+                <div class="preview-details" id="docReaderMeta"></div>
+              </div>
+
+              <div class="preview-actions">
+                <button class="btn-primary" id="btnOpenDoc">Open Document</button>
+                <button class="btn-secondary" id="btnRevealDoc">Show in Explorer</button>
+                <button class="btn-secondary" id="btnCopyDocPath">Copy Path</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
     </main>
   </div>
 
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="/static/app.js?v=4"></script>
+  <script type="module" src="/static/app.js?v=5"></script>
 </body>
 </html>

@@ -18,6 +18,13 @@ dependencies = [
     "pillow>=11.0.0",
     "numpy>=1.26.0",
     "watchdog>=5.0.0",
+    "pypdfium2>=5.0.0",
+    "python-docx>=1.1.0",
+    "winrt-Windows.Media.Ocr; sys_platform == 'win32'",
+    "winrt-Windows.Graphics.Imaging; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+    "winrt-Windows.Globalization; sys_platform == 'win32'",
+    "winrt-Windows.Storage; sys_platform == 'win32'",
 ]
 
 [dependency-groups]
