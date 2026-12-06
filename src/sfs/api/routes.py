@@ -253,3 +253,28 @@ async def delete_virtual_folder(folder_id: int, request: Request) -> dict[str, A
     if not removed:
         raise HTTPException(status_code=404, detail=f"Virtual folder {folder_id} not found")
     return {"removed": True, "folder_id": folder_id}
+
+
+class MountDriveRequest(BaseModel):
+    drive: str = "S:"
+    open_explorer: bool = True
+
+
+@router.get("/drive/status")
+async def drive_status(request: Request) -> dict[str, Any]:
+    return _get_container(request).drive_manager.status()
+
+
+@router.post("/drive/mount")
+async def mount_drive(payload: MountDriveRequest, request: Request) -> dict[str, Any]:
+    try:
+        return _get_container(request).drive_manager.mount(
+            drive=payload.drive, open_explorer=payload.open_explorer
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/drive/unmount")
+async def unmount_drive(request: Request) -> dict[str, Any]:
+    return _get_container(request).drive_manager.unmount()

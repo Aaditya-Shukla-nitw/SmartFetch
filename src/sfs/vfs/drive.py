@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import subprocess
+import threading
 import time
+from typing import Any
 
 from sfs.container import SfsContainer
 from sfs.vfs.resolver import SemanticTreeResolver, VirtualEntry
@@ -43,12 +47,11 @@ def check_winfsp_available() -> tuple[bool, str]:
     return (True, "ok")
 
 
-def mount_semantic_drive(
+def _build_filesystem(
     container: SfsContainer,
     mountpoint: str = "S:",
     volume_label: str = "NextGenFS",
-) -> None:
-    """Mount a read-only virtual Windows drive (e.g., S:\\) exposing live semantic folders."""
+):
     ok, msg = check_winfsp_available()
     if not ok:
         raise RuntimeError(msg)
@@ -154,7 +157,7 @@ def mount_semantic_drive(
                 raise NTStatusEndOfFile()
             return resolver.read_file_bytes(file_context.virtual_path, offset, length)
 
-    fs = FileSystem(
+    return FileSystem(
         mountpoint,
         _SemanticFS(),
         sector_size=512,
@@ -170,6 +173,15 @@ def mount_semantic_drive(
         um_file_context_is_user_context2=True,
         file_system_name="NextGenFS",
     )
+
+
+def mount_semantic_drive(
+    container: SfsContainer,
+    mountpoint: str = "S:",
+    volume_label: str = "NextGenFS",
+) -> None:
+    """Mount a read-only virtual Windows drive (e.g., S:\\) in the foreground until Ctrl+C."""
+    fs = _build_filesystem(container, mountpoint=mountpoint, volume_label=volume_label)
     fs.start()
     try:
         while True:
@@ -178,3 +190,53 @@ def mount_semantic_drive(
         pass
     finally:
         fs.stop()
+
+
+class DriveMountManager:
+    """Manages mounting/unmounting the virtual semantic drive cleanly from the GUI / API."""
+
+    def __init__(self, container: SfsContainer) -> None:
+        self.container = container
+        self._lock = threading.Lock()
+        self._fs: Any = None
+        self._mountpoint: str | None = None
+
+    def status(self) -> dict[str, Any]:
+        ok, message = check_winfsp_available()
+        with self._lock:
+            return {
+                "available": ok,
+                "message": None if ok else message,
+                "mounted": self._fs is not None,
+                "mountpoint": self._mountpoint,
+            }
+
+    def mount(self, drive: str = "S:", open_explorer: bool = True) -> dict[str, Any]:
+        mp = drive.strip().rstrip("\\").upper()
+        if len(mp) == 1:
+            mp = f"{mp}:"
+        with self._lock:
+            if self._fs is not None:
+                return self.status()
+            fs = _build_filesystem(self.container, mountpoint=mp)
+            fs.start()
+            self._fs = fs
+            self._mountpoint = mp
+        if open_explorer and os.name == "nt":
+            try:
+                subprocess.Popen(["explorer", f"{mp}\\"])
+            except Exception:
+                pass
+        return self.status()
+
+    def unmount(self) -> dict[str, Any]:
+        with self._lock:
+            fs = self._fs
+            self._fs = None
+            self._mountpoint = None
+        if fs is not None:
+            try:
+                fs.stop()
+            except Exception:
+                pass
+        return self.status()
