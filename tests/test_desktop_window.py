@@ -454,3 +454,28 @@ def test_removing_photo_folder_mid_indexing_cancels_remaining_batches(
     assert summary.get("cancelled") == 1
     assert len(processed_calls) == 1
     assert window_container.pipeline.get_status().total_indexed_files == 0
+
+
+def test_docs_index_smallest_files_first_and_caps_huge_file_chunks(
+    window_container, tmp_path: Path
+) -> None:
+    """Regression test: small docs index before huge files, and huge files are capped at doc_max_chunks_per_file."""
+    docs_dir = tmp_path / "ordered_docs"
+    docs_dir.mkdir()
+
+    # Alphabetically first ("00_huge.txt") but huge (~5,000 words); small ("zz_tiny.txt") is alphabetically last
+    huge_text = " ".join(f"chapter word{i}" for i in range(5000))
+    (docs_dir / "00_huge.txt").write_text(huge_text, encoding="utf-8")
+    (docs_dir / "zz_tiny.txt").write_text("Small electricity receipt invoice 2026.", encoding="utf-8")
+
+    window_container.settings.doc_max_chunks_per_file = 5
+    seen_order: list[str] = []
+
+    def _on_progress(idx: int, total: int, fpath: Path, outcome: str) -> None:
+        seen_order.append(fpath.name)
+
+    summary = window_container.doc_pipeline.index_directory(docs_dir, recursive=True, on_progress=_on_progress)
+    assert summary["indexed"] == 2
+    assert seen_order == ["zz_tiny.txt", "00_huge.txt"]
+    # 1 chunk for tiny file + capped 5 chunks for huge file = 6 total chunks (not 20+)
+    assert window_container.doc_repo.count_chunks() == 6

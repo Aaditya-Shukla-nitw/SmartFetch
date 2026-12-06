@@ -73,11 +73,18 @@ class DocIndexingPipeline:
     def _discover_files(self, root_dir: Path, recursive: bool = True) -> list[Path]:
         excluded = self.settings.excluded_dir_names
         discovered: list[Path] = []
+
+        def _size_key(p: Path) -> tuple[int, str]:
+            try:
+                return (p.stat().st_size, str(p).lower())
+            except OSError:
+                return (1 << 62, str(p).lower())
+
         if not recursive:
             for item in root_dir.iterdir():
                 if item.is_file() and self.is_supported_file(item):
                     discovered.append(item)
-            return sorted(discovered)
+            return sorted(discovered, key=_size_key)
 
         for cur_root, dirnames, filenames in os.walk(root_dir):
             dirnames[:] = [
@@ -88,7 +95,8 @@ class DocIndexingPipeline:
                 p = base / fname
                 if self.is_supported_file(p):
                     discovered.append(p)
-        return sorted(discovered)
+        # Index smallest files first so everyday receipts, notes, and short PDFs become searchable in seconds
+        return sorted(discovered, key=_size_key)
 
     def index_directory(
         self,
@@ -187,6 +195,7 @@ class DocIndexingPipeline:
             fpath,
             ocr_backend=self.ocr_backend,
             pdf_ocr_min_chars=self.settings.doc_pdf_ocr_min_chars,
+            max_pages=self.settings.doc_max_pages_per_pdf,
         )
         chunks = chunk_document(
             extracted,
@@ -196,6 +205,9 @@ class DocIndexingPipeline:
         )
         if not chunks:
             return "empty"
+        max_chunks = int(self.settings.doc_max_chunks_per_file)
+        if max_chunks > 0 and len(chunks) > max_chunks:
+            chunks = chunks[:max_chunks]
 
         if self.is_root_cancelled(root_id):
             return "cancelled"
