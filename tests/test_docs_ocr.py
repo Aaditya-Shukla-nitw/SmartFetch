@@ -203,5 +203,30 @@ async def test_docs_api_endpoints_end_to_end(tmp_path: Path) -> None:
             r_detail = await client.get(f"/api/docs/{file_id}")
             assert r_detail.status_code == 200
             assert "formula sheet" in r_detail.json()["full_text"]
+
+            # Create a real 1-page PDF via Pillow with clear text, index it, and verify PNG preview renders cleanly
+            pdf_path = docs_dir / "sample_bill.pdf"
+            img = Image.new("RGB", (900, 320), color=(255, 255, 255))
+            draw = ImageDraw.Draw(img)
+            try:
+                font = ImageFont.truetype("arial.ttf", 36)
+            except OSError:
+                font = ImageFont.load_default()
+            draw.text((40, 80), "INVOICE INV-55555", fill=(0, 0, 0), font=font)
+            img.save(pdf_path, "PDF")
+
+            r_reindex = await client.post(
+                "/api/docs/roots",
+                json={"path": str(docs_dir), "recursive": True, "index_immediately": True},
+            )
+            assert r_reindex.status_code == 200
+            pdf_rec = container.doc_repo.get_file_by_path(
+                container.platform.normalize_path(pdf_path)
+            )
+            assert pdf_rec is not None
+            r_prev = await client.get(f"/api/docs/{pdf_rec['id']}/preview", params={"page": 1})
+            assert r_prev.status_code == 200
+            assert r_prev.headers["content-type"] == "image/png"
+            assert r_prev.content.startswith(b"\x89PNG")
     finally:
         container.close()

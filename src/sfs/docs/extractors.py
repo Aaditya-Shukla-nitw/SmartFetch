@@ -84,12 +84,39 @@ class WinRtOcrBackend:
         img.save(buf, format="PNG")
         png_bytes = buf.getvalue()
 
-        # Run in a dedicated event loop so it's safe inside FastAPI async worker threads too
-        loop = asyncio.new_event_loop()
+        def _run_in_fresh_loop() -> str:
+            loop = asyncio.new_event_loop()
+            try:
+                return loop.run_until_complete(self._recognize_png_bytes_async(png_bytes))
+            finally:
+                loop.close()
+
+        # If called from a thread that already has a running asyncio loop (e.g. FastAPI async route),
+        # run the WinRT coroutine in a dedicated worker thread so it never collides.
         try:
-            return loop.run_until_complete(self._recognize_png_bytes_async(png_bytes))
-        finally:
-            loop.close()
+            asyncio.get_running_loop()
+            has_running_loop = True
+        except RuntimeError:
+            has_running_loop = False
+
+        if not has_running_loop:
+            return _run_in_fresh_loop()
+
+        result_holder: list[str] = []
+        error_holder: list[BaseException] = []
+
+        def _worker() -> None:
+            try:
+                result_holder.append(_run_in_fresh_loop())
+            except BaseException as exc:
+                error_holder.append(exc)
+
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        t.join()
+        if error_holder:
+            raise error_holder[0]
+        return result_holder[0] if result_holder else ""
 
 
 def extract_pdf(

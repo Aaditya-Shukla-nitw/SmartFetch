@@ -335,6 +335,66 @@ async def get_doc_detail(file_id: int, request: Request) -> DocDetail:
     return detail
 
 
+@router.get("/docs/{file_id}/preview")
+async def get_doc_page_preview(
+    file_id: int,
+    request: Request,
+    page: int = Query(default=1, ge=1),
+) -> Response:
+    """Render a crisp PNG preview of a PDF page (or scanned document image)."""
+    import anyio
+
+    detail = _get_container(request).doc_repo.get_detail(file_id)
+    if detail is None or not Path(detail.path).is_file():
+        raise HTTPException(status_code=404, detail="Document not found on disk")
+
+    fpath = Path(detail.path)
+
+    def _render_preview() -> bytes:
+        if detail.doc_type == "pdf":
+            import pypdfium2 as pdfium
+
+            doc = pdfium.PdfDocument(str(fpath))
+            try:
+                if len(doc) == 0:
+                    raise ValueError("PDF has no pages")
+                page_idx = max(0, min(page - 1, len(doc) - 1))
+                pdf_page = doc[page_idx]
+                try:
+                    bitmap = pdf_page.render(scale=1.6)
+                    try:
+                        img = bitmap.to_pil()
+                    finally:
+                        bitmap.close()
+                finally:
+                    pdf_page.close()
+            finally:
+                doc.close()
+        elif detail.doc_type == "image_ocr":
+            with Image.open(fpath) as raw_img:
+                img = ImageOps.exif_transpose(raw_img).convert("RGB")
+                img.thumbnail((1400, 1800), Image.Resampling.LANCZOS)
+        else:
+            raise ValueError("Visual preview is only supported for PDF and image documents")
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    try:
+        png_bytes = await anyio.to_thread.run_sync(_render_preview)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed rendering preview: {exc}") from exc
+
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=300"},
+    )
+
+
 @router.post("/docs/{file_id}/open")
 async def open_doc_file(file_id: int, request: Request) -> dict[str, Any]:
     rec = _get_container(request).doc_repo.get_file_by_id(file_id)
