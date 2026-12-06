@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QMouseEvent, QPixmap
+from PySide6.QtGui import QCursor, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
 from sfs.container import SfsContainer
 from sfs.core.types import SearchResult
 from sfs.desktop.drag_drop import start_file_drag
+from sfs.desktop.preview_pane import PreviewPane
 from sfs.desktop.preview_popup import (
     copy_file_to_clipboard,
     open_file_default,
@@ -430,8 +432,13 @@ class FindView(QWidget):
         self._banner.hide()
         layout.addWidget(self._banner)
 
-        # --- Strictly Separated Results Area (Docs Panel | Images Panel) ---
-        results_row = QHBoxLayout()
+        # --- Strictly Separated Results Area + Collapsible Right-Side Preview Pane ---
+        self._splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._splitter.setChildrenCollapsible(False)
+
+        results_host = QWidget()
+        results_row = QHBoxLayout(results_host)
+        results_row.setContentsMargins(0, 0, 0, 0)
         results_row.setSpacing(14)
 
         # Left: Documents & OCR panel
@@ -488,7 +495,18 @@ class FindView(QWidget):
 
         results_row.addWidget(self._docs_panel, 1)
         results_row.addWidget(self._images_panel, 1)
-        layout.addLayout(results_row, 1)
+
+        self.preview_pane = PreviewPane(self.container)
+        self.preview_pane.file_copied.connect(self._on_file_copied)
+        self.preview_pane.hide()
+
+        self._splitter.addWidget(results_host)
+        self._splitter.addWidget(self.preview_pane)
+        self._splitter.setStretchFactor(0, 3)
+        self._splitter.setStretchFactor(1, 2)
+        layout.addWidget(self._splitter, 1)
+
+        QShortcut(QKeySequence("Escape"), self, activated=self.preview_pane.close_pane)
 
         self._sync_panel_visibility()
         self._render_empty_states()
@@ -618,6 +636,7 @@ class FindView(QWidget):
     def _on_item_selected(self, file_path: str, payload: object) -> None:
         for frame in self._selectable_frames:
             frame.set_selected(frame.file_path == file_path)
+        self.preview_pane.load_item(file_path, payload)
         self.item_selected.emit(file_path, payload)
 
     def _on_file_copied(self, filename: str) -> None:
@@ -714,7 +733,8 @@ class FindView(QWidget):
                 pass  # Widget already replaced by a newer search
 
     def shutdown(self) -> None:
-        """Stop background search and thumbnail threads cleanly before window destruction."""
+        """Stop background search, thumbnail, and preview threads cleanly before window destruction."""
         self._debounce.stop()
         self._search_thread.stop()
         self._thumb_thread.stop()
+        self.preview_pane.shutdown()

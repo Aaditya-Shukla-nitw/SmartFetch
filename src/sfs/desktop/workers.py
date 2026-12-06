@@ -302,3 +302,65 @@ def make_qt_reconcile_worker(container: SfsContainer):
                 self.signals.failed.emit(str(exc))
 
     return _Worker()
+
+
+def make_qt_preview_thread():
+    """Create a persistent QThread that renders PDF pages and high-res image previews off the UI thread."""
+    import threading
+    from PySide6.QtCore import QThread, Signal
+
+    class _PreviewThread(QThread):
+        preview_ready = Signal(int, bytes)
+        preview_failed = Signal(int, str)
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._lock = threading.Lock()
+            self._event = threading.Event()
+            self._stop = False
+            self._pending: tuple[int, str, str, int, float] | None = None
+
+        def request_preview(
+            self,
+            seq_id: int,
+            kind: Literal["pdf", "image"],
+            path: str,
+            page_num: int = 1,
+            scale: float = 1.8,
+        ) -> None:
+            with self._lock:
+                self._pending = (seq_id, kind, path, page_num, scale)
+            self._event.set()
+
+        def stop(self) -> None:
+            self._stop = True
+            self._event.set()
+            self.wait(2000)
+
+        def run(self) -> None:
+            while not self._stop:
+                self._event.wait()
+                self._event.clear()
+                while not self._stop:
+                    with self._lock:
+                        req = self._pending
+                        self._pending = None
+                    if req is None:
+                        break
+                    seq_id, kind, path, page_num, scale = req
+                    try:
+                        p = Path(path)
+                        if not p.is_file():
+                            raise FileNotFoundError(f"File not found on disk: {path}")
+                        if kind == "pdf":
+                            raw = render_pdf_page_png(p, page_num=page_num, scale=scale)
+                        else:
+                            raw = render_image_preview_png(p, max_size=(1400, 1400))
+                        if not raw:
+                            raise ValueError("Preview renderer produced an empty image.")
+                        self.preview_ready.emit(seq_id, raw)
+                    except Exception as exc:
+                        logger.exception("Preview render failed for %s", path)
+                        self.preview_failed.emit(seq_id, str(exc))
+
+    return _PreviewThread()

@@ -456,6 +456,80 @@ QPushButton.rowActionBtn:hover {{
     border-color: {COLOR_ACCENT_BORDER};
     color: {COLOR_ACCENT};
 }}
+
+/* --- Phase 3: Embedded Visual Preview Pane --- */
+QFrame#PreviewPane {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 12px;
+}}
+QFrame#PreviewHeader {{
+    background-color: {COLOR_SURFACE};
+    border-bottom: 1px solid {COLOR_BORDER};
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+}}
+QFrame#PreviewToolbar {{
+    background-color: {COLOR_BG};
+    border-bottom: 1px solid {COLOR_BORDER};
+}}
+QScrollArea#PreviewCanvasScroll {{
+    background-color: #F3F5F8;
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 8px;
+}}
+QPlainTextEdit#PreviewTextView {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 8px;
+    color: {COLOR_TEXT};
+    font-family: "Segoe UI", Consolas, sans-serif;
+    font-size: 12.5px;
+    padding: 10px;
+}}
+QLabel#PreviewErrorBox {{
+    background-color: #FEF2F2;
+    border: 1px solid #FECACA;
+    border-radius: 8px;
+    color: #B91C1C;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 12px;
+}}
+QPushButton.previewTabBtn {{
+    background-color: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: {COLOR_TEXT_SECONDARY};
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 12px;
+}}
+QPushButton.previewTabBtn:hover {{
+    color: {COLOR_TEXT};
+}}
+QPushButton.previewTabBtn[active="true"] {{
+    border-bottom: 2px solid {COLOR_ACCENT};
+    color: {COLOR_ACCENT};
+}}
+QLabel.detailKey {{
+    color: {COLOR_TEXT_MUTED};
+    font-size: 12px;
+    font-weight: 500;
+}}
+QLabel.detailVal {{
+    color: {COLOR_TEXT};
+    font-size: 12.5px;
+    font-weight: 600;
+}}
+QSplitter::handle {{
+    background-color: transparent;
+    width: 8px;
+}}
+QSplitter::handle:hover {{
+    background-color: {COLOR_ACCENT_SOFT};
+    border-radius: 4px;
+}}
 QScrollArea {{
     background: transparent;
     border: none;
