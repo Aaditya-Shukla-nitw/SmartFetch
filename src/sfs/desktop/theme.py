@@ -522,13 +522,25 @@ QLabel.detailVal {{
     font-size: 12.5px;
     font-weight: 600;
 }}
+QSpinBox#PageSpinBox {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER_STRONG};
+    border-radius: 6px;
+    color: {COLOR_TEXT};
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 4px;
+}}
+QSpinBox#PageSpinBox:focus {{
+    border-color: {COLOR_ACCENT};
+}}
 QSplitter::handle {{
     background-color: transparent;
-    width: 8px;
+    width: 14px;
 }}
 QSplitter::handle:hover {{
     background-color: {COLOR_ACCENT_SOFT};
-    border-radius: 4px;
+    border-radius: 5px;
 }}
 QScrollArea {{
     background: transparent;

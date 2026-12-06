@@ -435,10 +435,11 @@ class FindView(QWidget):
         # --- Strictly Separated Results Area + Collapsible Right-Side Preview Pane ---
         self._splitter = QSplitter(Qt.Orientation.Horizontal)
         self._splitter.setChildrenCollapsible(False)
+        self._splitter.setHandleWidth(14)
 
         results_host = QWidget()
         results_row = QHBoxLayout(results_host)
-        results_row.setContentsMargins(0, 0, 0, 0)
+        results_row.setContentsMargins(0, 0, 6, 0)
         results_row.setSpacing(14)
 
         # Left: Documents & OCR panel

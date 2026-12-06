@@ -72,6 +72,18 @@ def _wait_for_preview_pixmap(qapp: QApplication, pane, timeout: float = 5.0) -> 
     raise AssertionError("Timed out waiting for async preview pixmap render")
 
 
+def _wait_for_pdf_pages(qapp: QApplication, pane, expected_pages: int, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        if len(pane._page_pixmaps) >= expected_pages:
+            return
+        time.sleep(0.015)
+    raise AssertionError(
+        f"Timed out waiting for {expected_pages} rendered PDF pages (got {len(pane._page_pixmaps)})"
+    )
+
+
 def test_preview_pane_renders_real_multipage_pdf_stepper_zoom_details_and_text(
     qapp, phase3_container
 ) -> None:
@@ -82,23 +94,42 @@ def test_preview_pane_renders_real_multipage_pdf_stepper_zoom_details_and_text(
     assert hit.page_count == 2
 
     win = SmartVaultWindow(container)
+    win.navigate_to("find")
+    win.show()
     try:
         pane = win.find_view.preview_pane
         pane.load_item(hit.path, hit)
-        _wait_for_preview_pixmap(qapp, pane)
+        _wait_for_pdf_pages(qapp, pane, expected_pages=2)
+        qapp.processEvents()
 
         assert not pane.isHidden()
-        assert pane._page_lbl.text() == "1 / 2"
+        assert pane._page_spin.value() == 1
+        assert pane._page_total_lbl.text() == "/ 2"
         assert not pane._btn_prev.isEnabled()
         assert pane._btn_next.isEnabled()
 
-        # Step to page 2 -> triggers off-thread render for page 2
-        pane._raw_pixmap = None
+        # 1. Page number -> Scroll sync: clicking Next (or changing spinbox) scrolls to page 2
         pane._btn_next.click()
-        assert pane._page_lbl.text() == "2 / 2"
-        _wait_for_preview_pixmap(qapp, pane)
+        qapp.processEvents()
+        assert pane._page_spin.value() == 2
         assert pane._btn_prev.isEnabled()
         assert not pane._btn_next.isEnabled()
+        page2_y = pane._page_labels[2].y()
+        assert page2_y > 0
+        sb = pane._canvas_scroll.verticalScrollBar()
+        assert sb.value() == min(sb.maximum(), max(0, page2_y - 8))
+
+        # 2. Scroll -> Page number sync: scrolling back to top updates page number to 1
+        pane._canvas_scroll.verticalScrollBar().setValue(0)
+        qapp.processEvents()
+        assert pane._current_page == 1
+        assert pane._page_spin.value() == 1
+
+        # Scrolling down to page 2 updates page number to 2 automatically
+        pane._canvas_scroll.verticalScrollBar().setValue(page2_y)
+        qapp.processEvents()
+        assert pane._current_page == 2
+        assert pane._page_spin.value() == 2
 
         # Zoom controls
         pane._btn_zoom_in.click()
