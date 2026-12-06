@@ -83,6 +83,7 @@ class DocStatus(BaseModel):
     indexing: bool = False
     current_file: str | None = None
     processed: int = 0
+    total_to_index: int = 0
     total_docs: int = 0
     total_chunks: int = 0
     embedder_ready: bool = False
