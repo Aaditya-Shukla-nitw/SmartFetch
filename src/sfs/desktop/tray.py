@@ -48,29 +48,40 @@ def run_desktop_app(data_dir: Path | None = None) -> int:
     container.pipeline.start_worker()
     container.monitor.start()
 
+    from PySide6.QtCore import QObject, Signal
+
+    class _StartupBridge(QObject):
+        ready = Signal()
+
+    startup_bridge = _StartupBridge()
+
+    launcher = QuickLauncherWindow(container, idle_mgr)
+    startup_bridge.ready.connect(lambda: (launcher.set_engine_ready(True), launcher.refresh_counts_meta()))
+
     def _startup_bg() -> None:
-        try:
-            container.reconciler.reconcile_all_roots()
-            container.doc_pipeline.reconcile_all_roots()
-        except Exception:
-            pass
+        # 1. Load BOTH lightweight search models FIRST (offline-first, < 1s) so search is ready immediately!
         preload_fn = getattr(container.vision_embedder, "preload_search_model", None)
         if callable(preload_fn):
             try:
                 preload_fn()
             except Exception:
                 pass
-        # Also preload lightweight BGE-small text embedder so first Docs search is instant
         ensure_doc_fn = getattr(container.text_embedder, "_ensure_loaded", None)
         if callable(ensure_doc_fn):
             try:
                 ensure_doc_fn()
             except Exception:
                 pass
+        startup_bridge.ready.emit()
+
+        # 2. Only AFTER search is ready, reconcile folders quietly in the background
+        try:
+            container.reconciler.reconcile_all_roots()
+            container.doc_pipeline.reconcile_all_roots()
+        except Exception:
+            pass
 
     threading.Thread(target=_startup_bg, name="sfs-desktop-startup", daemon=True).start()
-
-    launcher = QuickLauncherWindow(container, idle_mgr)
     folders_dialog = FoldersDialog(container)
     folders_dialog.counts_changed.connect(launcher.refresh_counts_meta)
     launcher.open_folders_requested.connect(lambda: (folders_dialog.refresh_lists(), folders_dialog.show(), folders_dialog.raise_()))

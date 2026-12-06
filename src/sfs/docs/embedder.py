@@ -65,16 +65,29 @@ class OnnxBgeTextEmbedder:
             from tokenizers import Tokenizer
 
             cache_str = str(self.cache_dir) if self.cache_dir else None
-            tok_path = hf_hub_download(
-                repo_id=self.repo_id, filename="tokenizer.json", cache_dir=cache_str
-            )
+
+            def _fetch(fname: str) -> str:
+                # Always try local cache first (zero network latency / never hangs on HF Hub)
+                try:
+                    return hf_hub_download(
+                        repo_id=self.repo_id,
+                        filename=fname,
+                        cache_dir=cache_str,
+                        local_files_only=True,
+                    )
+                except Exception:
+                    return hf_hub_download(
+                        repo_id=self.repo_id,
+                        filename=fname,
+                        cache_dir=cache_str,
+                    )
+
+            tok_path = _fetch("tokenizer.json")
             # Support both Qdrant's `model_optimized.onnx` and standard `onnx/model_quantized.onnx`
             model_path = None
             for candidate in ("model_optimized.onnx", "onnx/model_quantized.onnx", "model.onnx"):
                 try:
-                    model_path = hf_hub_download(
-                        repo_id=self.repo_id, filename=candidate, cache_dir=cache_str
-                    )
+                    model_path = _fetch(candidate)
                     break
                 except Exception:
                     continue

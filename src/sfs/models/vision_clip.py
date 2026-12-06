@@ -132,11 +132,20 @@ class MobileClipVisionEmbedder:
     def _download(self, filename: str) -> str:
         from huggingface_hub import hf_hub_download
 
-        return hf_hub_download(
-            repo_id=self._repo_id,
-            filename=filename,
-            cache_dir=self._cache_dir,
-        )
+        # Try local cache first (zero network latency / never hangs on HF Hub)
+        try:
+            return hf_hub_download(
+                repo_id=self._repo_id,
+                filename=filename,
+                cache_dir=self._cache_dir,
+                local_files_only=True,
+            )
+        except Exception:
+            return hf_hub_download(
+                repo_id=self._repo_id,
+                filename=filename,
+                cache_dir=self._cache_dir,
+            )
 
     def _ensure_vision_session(self):
         if self._vis_session is None:
