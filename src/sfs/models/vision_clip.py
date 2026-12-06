@@ -203,3 +203,10 @@ class MobileClipVisionEmbedder:
         with self._lock:
             self._vis_session = None
         gc.collect()
+
+    def unload_all(self) -> None:
+        """Unload both image and text ONNX sessions to minimize idle RAM."""
+        with self._lock:
+            self._vis_session = None
+            self._txt_session = None
+        gc.collect()

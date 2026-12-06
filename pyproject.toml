@@ -25,6 +25,7 @@ dependencies = [
     "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
     "winrt-Windows.Globalization; sys_platform == 'win32'",
     "winrt-Windows.Storage; sys_platform == 'win32'",
+    "PySide6>=6.8.0",
 ]
 
 [dependency-groups]

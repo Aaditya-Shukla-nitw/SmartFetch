@@ -229,6 +229,17 @@ def _open_standalone_window(url: str, width: int = 1260, height: int = 820) -> N
     webbrowser.open(url)
 
 
+@app.command("desktop")
+def cmd_desktop(
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Launch the native Windows PySide6 Frosted-Glass Quick Launcher & System Tray app (Ctrl+Shift+F)."""
+    from sfs.desktop.tray import run_desktop_app
+
+    console.print("[bold cyan]Starting NextGenFS Native Desktop App[/bold cyan] (Press Ctrl+Shift+F anytime)...")
+    raise typer.Exit(code=run_desktop_app(data_dir=data_dir))
+
+
 @app.command("gui")
 def cmd_gui(
     port: int = typer.Option(8765, "--port"),
