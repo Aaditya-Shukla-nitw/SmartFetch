@@ -73,4 +73,5 @@ class IndexStatus(BaseModel):
     current_file: str | None = None
     total_indexed_files: int = 0
     total_unique_contents: int = 0
+    search_ready: bool = False
     watched_roots: list[WatchRoot] = Field(default_factory=list)

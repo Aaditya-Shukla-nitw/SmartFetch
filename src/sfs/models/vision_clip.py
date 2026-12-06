@@ -122,6 +122,13 @@ class MobileClipVisionEmbedder:
     def dim(self) -> int:
         return self._dim
 
+    @property
+    def is_search_ready(self) -> bool:
+        return self._txt_session is not None and self._tokenizer is not None
+
+    def preload_search_model(self) -> None:
+        self._ensure_text_session_and_tokenizer()
+
     def _download(self, filename: str) -> str:
         from huggingface_hub import hf_hub_download
 

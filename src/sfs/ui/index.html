@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NextGenFS — Semantic Image Search</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Extensible Left Navigation Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">S</div>
+        <div>
+          <div class="brand-name">NextGenFS</div>
+          <div class="brand-sub">Visual Semantic Search</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="search">
+          <span class="nav-icon">🔍</span>
+          <span>Search</span>
+        </button>
+        <button class="nav-item" data-view="folders">
+          <span class="nav-icon">📁</span>
+          <span>Folders &amp; Indexing</span>
+        </button>
+
+        <div class="nav-divider">Upcoming</div>
+        <button class="nav-item disabled" disabled title="Planned for Phase 2">
+          <span class="nav-icon">✨</span>
+          <span>Smart Sort</span>
+          <span class="pill-soon">Soon</span>
+        </button>
+        <button class="nav-item disabled" disabled title="Planned for Phase 2">
+          <span class="nav-icon">🗂️</span>
+          <span>Collections</span>
+          <span class="pill-soon">Soon</span>
+        </button>
+        <button class="nav-item disabled" disabled title="Planned next">
+          <span class="nav-icon">📄</span>
+          <span>Docs &amp; OCR</span>
+          <span class="pill-soon">Soon</span>
+        </button>
+      </nav>
+
+      <div class="status-card" id="sidebarStatus">
+        <div class="status-row">
+          <span class="status-dot idle" id="statusDot"></span>
+          <span class="status-title" id="statusTitle">Ready</span>
+        </div>
+        <div class="status-meta" id="statusMeta">Loading index...</div>
+        <div class="status-current hidden" id="statusCurrent"></div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <!-- VIEW 1: SEARCH -->
+      <section class="view active" id="view-search">
+        <header class="search-header">
+          <form class="search-bar" id="searchForm">
+            <span class="search-icon">🔍</span>
+            <input
+              id="searchInput"
+              type="text"
+              placeholder="Describe a photo... e.g. a guy in a suit, sunset beach, passport photo"
+              autocomplete="off"
+              autofocus
+            />
+            <button type="button" id="clearBtn" class="icon-btn hidden" title="Clear">✕</button>
+            <button type="submit" class="btn-primary">Search</button>
+          </form>
+
+          <div class="search-controls">
+            <label class="control-group">
+              <span>Folder</span>
+              <select id="folderFilter">
+                <option value="">All Indexed Folders</option>
+              </select>
+            </label>
+            <label class="control-group">
+              <span>Results</span>
+              <select id="limitSelect">
+                <option value="12" selected>12</option>
+                <option value="25">25</option>
+                <option value="50">50</option>
+              </select>
+            </label>
+            <div class="search-summary" id="searchSummary"></div>
+          </div>
+        </header>
+
+        <div class="search-workspace">
+          <!-- Left: Results list with small previews -->
+          <div class="results-pane">
+            <div class="results-list" id="resultsList">
+              <div class="empty-state" id="emptyState">
+                <div class="empty-icon">🖼️</div>
+                <h3>Search your local photos by meaning</h3>
+                <p>Type a description above and press <strong>Enter</strong>. Use <strong>↑ / ↓</strong> arrow keys to browse previews.</p>
+                <button class="btn-secondary" id="goFoldersBtn">Manage Indexed Folders</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Large picture preview of top / selected result -->
+          <div class="preview-pane" id="previewPane">
+            <div class="preview-empty" id="previewEmpty">
+              <p>Top match preview will appear here</p>
+            </div>
+
+            <div class="preview-content hidden" id="previewContent">
+              <div class="preview-stage">
+                <span class="top-badge hidden" id="topMatchBadge">#1 Top Match</span>
+                <img id="previewImage" alt="Selected photo preview" />
+              </div>
+
+              <div class="preview-details">
+                <div class="preview-title-row">
+                  <h2 id="previewFilename">—</h2>
+                  <span class="score-pill" id="previewScore">0.000</span>
+                </div>
+                <div class="preview-path" id="previewPath">—</div>
+                <div class="preview-meta-row" id="previewMeta"></div>
+
+                <div class="preview-actions">
+                  <button class="btn-primary" id="btnOpenFile">Open Image</button>
+                  <button class="btn-secondary" id="btnRevealFile">Show in Explorer</button>
+                  <button class="btn-ghost" id="btnCopyPath">Copy Path</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: FOLDERS & INDEXING -->
+      <section class="view" id="view-folders">
+        <header class="page-header">
+          <div>
+            <h1>Folders &amp; Indexing</h1>
+            <p class="subtitle">Select folders on your PC to index and watch automatically for moves or renames.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn-secondary" id="btnReindexAll">↻ Re-sync All</button>
+            <button class="btn-primary" id="btnBrowseFolder">+ Browse &amp; Add Folder</button>
+          </div>
+        </header>
+
+        <div class="folder-add-card">
+          <form id="manualFolderForm" class="manual-folder-form">
+            <input
+              id="manualFolderInput"
+              type="text"
+              placeholder="Or paste a folder path, e.g. C:\Users\aadit\Pictures"
+            />
+            <label class="checkbox-label">
+              <input type="checkbox" id="recursiveCheck" checked />
+              <span>Include subfolders</span>
+            </label>
+            <button type="submit" class="btn-secondary">Add Path</button>
+          </form>
+        </div>
+
+        <div class="roots-section">
+          <h2>Watched Folders</h2>
+          <div class="roots-list" id="rootsList">
+            <div class="empty-state compact">No folders added yet. Click <strong>+ Browse &amp; Add Folder</strong> to begin.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Toast notification -->
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
