@@ -11,6 +11,7 @@ from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -438,9 +439,9 @@ class FindView(QWidget):
         self._splitter.setHandleWidth(14)
 
         results_host = QWidget()
-        results_row = QHBoxLayout(results_host)
-        results_row.setContentsMargins(0, 0, 6, 0)
-        results_row.setSpacing(14)
+        self._results_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, results_host)
+        self._results_layout.setContentsMargins(0, 0, 6, 0)
+        self._results_layout.setSpacing(12)
 
         # Left: Documents & OCR panel
         self._docs_panel = QFrame()
@@ -494,11 +495,12 @@ class FindView(QWidget):
         self._images_scroll.setWidget(self._images_inner)
         i_lay.addWidget(self._images_scroll, 1)
 
-        results_row.addWidget(self._docs_panel, 1)
-        results_row.addWidget(self._images_panel, 1)
+        self._results_layout.addWidget(self._docs_panel, 1)
+        self._results_layout.addWidget(self._images_panel, 1)
 
         self.preview_pane = PreviewPane(self.container)
         self.preview_pane.file_copied.connect(self._on_file_copied)
+        self.preview_pane.closed.connect(self._sync_results_orientation)
         self.preview_pane.hide()
 
         self._splitter.addWidget(results_host)
@@ -559,6 +561,19 @@ class FindView(QWidget):
         show_images = self._mode in ("all", "images")
         self._docs_panel.setVisible(show_docs)
         self._images_panel.setVisible(show_images)
+        self._sync_results_orientation()
+
+    def _sync_results_orientation(self) -> None:
+        """Stack Docs above Images whenever PreviewPane is open alongside both panels so buttons never clip."""
+        both_visible = self._mode == "all"
+        preview_open = not self.preview_pane.isHidden()
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if (both_visible and preview_open)
+            else QBoxLayout.Direction.LeftToRight
+        )
+        if self._results_layout.direction() != direction:
+            self._results_layout.setDirection(direction)
 
     def clear_search(self) -> None:
         self._debounce.stop()
@@ -638,6 +653,7 @@ class FindView(QWidget):
         for frame in self._selectable_frames:
             frame.set_selected(frame.file_path == file_path)
         self.preview_pane.load_item(file_path, payload)
+        self._sync_results_orientation()
         self.item_selected.emit(file_path, payload)
 
     def _on_file_copied(self, filename: str) -> None:

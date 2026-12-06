@@ -264,3 +264,34 @@ def test_unrelated_low_similarity_ocr_docs_are_filtered_out(phase3_container) ->
     # Only a medical form is indexed; searching for an unrelated query must return 0 hits
     hits = container.doc_search_engine.search("flight ticket boarding pass", limit=10)
     assert hits == []
+
+
+def test_find_view_stacks_docs_and_images_vertically_when_preview_pane_is_open(
+    qapp, phase3_container
+) -> None:
+    """Regression test: when All + PreviewPane are open together, Docs & Images stack TopToBottom so buttons never clip."""
+    from PySide6.QtWidgets import QBoxLayout
+
+    container, _, _ = phase3_container
+    hits = container.doc_search_engine.search("medical", limit=5)
+    assert len(hits) >= 1
+
+    win = SmartVaultWindow(container)
+    try:
+        win.navigate_to("find")
+        fv = win.find_view
+        assert fv._mode == "all"
+        # Preview closed -> side-by-side
+        assert fv._results_layout.direction() == QBoxLayout.Direction.LeftToRight
+
+        # Select an item -> Preview opens -> Docs & Images stack vertically
+        fv._on_item_selected(hits[0].path, hits[0])
+        assert not fv.preview_pane.isHidden()
+        assert fv._results_layout.direction() == QBoxLayout.Direction.TopToBottom
+
+        # Close Preview -> returns to side-by-side
+        fv.preview_pane.close_pane()
+        assert fv.preview_pane.isHidden()
+        assert fv._results_layout.direction() == QBoxLayout.Direction.LeftToRight
+    finally:
+        win.close()
