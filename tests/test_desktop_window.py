@@ -291,3 +291,38 @@ def test_background_worker_survives_deleted_root_without_foreign_key_crash(
         assert test_container.pipeline.get_status().total_indexed_files == 0
     finally:
         test_container.pipeline.stop_worker()
+
+
+def test_sigint_handler_closes_window_and_triggers_quit(qapp, window_container) -> None:
+    """Regression test: Ctrl+C (SIGINT) closes SmartVaultWindow and triggers app quit on the Qt main thread."""
+    import signal
+    import time
+    from sfs.desktop.app import install_sigint_quit
+
+    prev_handler = signal.getsignal(signal.SIGINT)
+    win = SmartVaultWindow(window_container)
+    win.show()
+    quit_called = {"value": False}
+
+    timer, interrupted, handler = install_sigint_quit(
+        qapp,
+        win,
+        interval_ms=20,
+        on_quit=lambda: quit_called.__setitem__("value", True),
+    )
+    try:
+        # Simulate Ctrl+C arriving from Windows terminal
+        handler(signal.SIGINT, None)
+        assert interrupted["flag"] is True
+
+        deadline = time.monotonic() + 2.0
+        while not quit_called["value"] and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        assert quit_called["value"] is True
+        assert not win.isVisible()
+    finally:
+        timer.stop()
+        signal.signal(signal.SIGINT, prev_handler)
+        win.close()

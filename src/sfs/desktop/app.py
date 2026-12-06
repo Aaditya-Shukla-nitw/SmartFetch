@@ -17,6 +17,37 @@ from sfs.desktop.main_window import SmartVaultWindow
 from sfs.desktop.workers import IdleModelManager
 
 
+def install_sigint_quit(
+    app: QApplication,
+    window: SmartVaultWindow,
+    *,
+    interval_ms: int = 100,
+    on_quit=None,
+) -> tuple[QTimer, dict[str, bool], object]:
+    """Wire SIGINT so Ctrl+C in a Windows terminal closes the window and quits Qt on the main thread."""
+    interrupted = {"flag": False}
+
+    def _handle_sigint(_signum, _frame) -> None:
+        interrupted["flag"] = True
+
+    signal.signal(signal.SIGINT, _handle_sigint)
+
+    def _poll_sigint() -> None:
+        if interrupted["flag"]:
+            timer.stop()
+            window.close()
+            if callable(on_quit):
+                on_quit()
+            else:
+                app.quit()
+
+    timer = QTimer()
+    timer.setInterval(interval_ms)
+    timer.timeout.connect(_poll_sigint)
+    timer.start()
+    return timer, interrupted, _handle_sigint
+
+
 def run_smartvault_window(data_dir: Path | None = None) -> int:
     """Launch the standalone resizable SmartVault PySide6 Desktop Window."""
     app = QApplication.instance() or QApplication(sys.argv)
@@ -93,22 +124,7 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
     idle_timer.start()
 
     # Allow clean, immediate Ctrl+C exit when launched from Windows terminal
-    interrupted = {"flag": False}
-
-    def _handle_sigint(_signum, _frame) -> None:
-        interrupted["flag"] = True
-
-    signal.signal(signal.SIGINT, _handle_sigint)
-
-    def _poll_sigint() -> None:
-        if interrupted["flag"]:
-            window.close()
-            app.quit()
-
-    sig_timer = QTimer()
-    sig_timer.setInterval(100)
-    sig_timer.timeout.connect(_poll_sigint)
-    sig_timer.start()
+    sig_timer, interrupted, _sig_handler = install_sigint_quit(app, window, interval_ms=100)
 
     window.show()
     try:
