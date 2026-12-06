@@ -268,3 +268,27 @@ def make_qt_index_worker(container: SfsContainer, folder: str, kind: Literal["ph
                 self.signals.failed.emit(str(exc))
 
     return _Worker()
+
+
+def make_qt_reconcile_worker(container: SfsContainer):
+    """Create a QRunnable that reconciles both Photo and Document roots in the background."""
+    from PySide6.QtCore import QObject, QRunnable, Signal
+
+    class _Signals(QObject):
+        finished = Signal(dict)
+        failed = Signal(str)
+
+    class _Worker(QRunnable):
+        def __init__(self) -> None:
+            super().__init__()
+            self.signals = _Signals()
+
+        def run(self) -> None:
+            try:
+                photo_sum = container.reconciler.reconcile_all_roots()
+                doc_sum = container.doc_pipeline.reconcile_all_roots()
+                self.signals.finished.emit({"photos": photo_sum, "docs": doc_sum})
+            except Exception as exc:
+                self.signals.failed.emit(str(exc))
+
+    return _Worker()

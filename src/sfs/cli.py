@@ -233,11 +233,11 @@ def _open_standalone_window(url: str, width: int = 1260, height: int = 820) -> N
 def cmd_desktop(
     data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
 ) -> None:
-    """Launch the native Windows PySide6 Frosted-Glass Quick Launcher & System Tray app (Ctrl+Shift+F)."""
-    from sfs.desktop.tray import run_desktop_app
+    """Launch the native Windows PySide6 SmartVault Desktop Window."""
+    from sfs.desktop.app import run_smartvault_window
 
-    console.print("[bold cyan]Starting NextGenFS Native Desktop App[/bold cyan] (Press Ctrl+Shift+F anytime)...")
-    raise typer.Exit(code=run_desktop_app(data_dir=data_dir))
+    console.print("[bold cyan]Starting SmartVault Desktop Window...[/bold cyan]")
+    raise typer.Exit(code=run_smartvault_window(data_dir=data_dir))
 
 
 @app.command("gui")
