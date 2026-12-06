@@ -209,7 +209,7 @@ def cmd_serve(
     uvicorn.run(fastapi_app, host=host, port=port)
 
 
-def _open_standalone_window(url: str) -> None:
+def _open_standalone_window(url: str, width: int = 1260, height: int = 820) -> None:
     """Launch Edge or Chrome in --app standalone window mode (falls back to default browser)."""
     import shutil
     import subprocess
@@ -224,7 +224,7 @@ def _open_standalone_window(url: str) -> None:
     ]
     for exe in candidates:
         if exe and Path(exe).is_file():
-            subprocess.Popen([exe, f"--app={url}", "--window-size=1220,780"])
+            subprocess.Popen([exe, f"--app={url}", f"--window-size={width},{height}"])
             return
     webbrowser.open(url)
 
@@ -250,6 +250,37 @@ def cmd_gui(
             try:
                 with socket.create_connection(("127.0.0.1", port), timeout=0.3):
                     _open_standalone_window(window_url)
+                    return
+            except OSError:
+                time.sleep(0.15)
+
+    threading.Thread(target=_wait_and_open, daemon=True).start()
+    settings = Settings(data_dir=data_dir) if data_dir else Settings()
+    fastapi_app = create_app(settings=settings)
+    uvicorn.run(fastapi_app, host="127.0.0.1", port=port, log_level="warning")
+
+
+@app.command("quick")
+def cmd_quick(
+    port: int = typer.Option(8765, "--port"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Launch NextGenFS directly in compact Floating Quick-Find Utility mode."""
+    import socket
+    import threading
+    import uvicorn
+    from sfs.api.app import create_app
+
+    url = f"http://127.0.0.1:{port}"
+    quick_url = f"{url}/?mode=quick&v={int(time.time())}"
+    console.print(f"[bold cyan]Starting NextGenFS Floating Quick-Find at[/bold cyan] {url} ...")
+
+    def _wait_and_open() -> None:
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                    _open_standalone_window(quick_url, width=1020, height=740)
                     return
             except OSError:
                 time.sleep(0.15)
