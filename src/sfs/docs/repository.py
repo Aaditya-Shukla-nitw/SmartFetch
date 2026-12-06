@@ -312,6 +312,16 @@ class DocRepository:
                 self._gc_orphan_content(conn, cid)
             return len(rows)
 
+    def gc_all_orphan_contents(self) -> int:
+        """Delete any doc_contents (and their chunks/FTS/vectors) with zero referencing doc_files."""
+        with self.db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id FROM doc_contents WHERE id NOT IN (SELECT DISTINCT content_id FROM doc_files)"
+            ).fetchall()
+            for r in rows:
+                self._gc_orphan_content(conn, int(r["id"]))
+            return len(rows)
+
     def get_detail(self, file_id: int) -> DocDetail | None:
         row = self.db.get_conn().execute(
             """

@@ -127,6 +127,7 @@ def extract_pdf(
     ocr_backend: OcrBackend | None = None,
     *,
     pdf_ocr_min_chars: int = 30,
+    max_pages: int | None = 60,
 ) -> ExtractedDocument:
     """Extract PDF page-by-page using pypdfium2; auto-fallback to OCR only on scanned pages."""
     import pypdfium2 as pdfium
@@ -135,7 +136,8 @@ def extract_pdf(
     doc = pdfium.PdfDocument(str(path))
     try:
         num_pages = len(doc)
-        for idx in range(num_pages):
+        limit = num_pages if (max_pages is None or max_pages <= 0) else min(num_pages, max_pages)
+        for idx in range(limit):
             page = doc[idx]
             try:
                 textpage = page.get_textpage()
@@ -196,8 +198,9 @@ def extract_docx(path: Path) -> ExtractedDocument:
     )
 
 
-def extract_plain_text(path: Path) -> ExtractedDocument:
-    text = path.read_text(encoding="utf-8", errors="replace")
+def extract_plain_text(path: Path, *, max_chars: int = 400_000) -> ExtractedDocument:
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read(max_chars)
     return ExtractedDocument(
         doc_type="text",
         pages=[ExtractedPage(page_num=1, text=text, used_ocr=False)],
@@ -221,10 +224,16 @@ def extract_document(
     ocr_backend: OcrBackend | None = None,
     *,
     pdf_ocr_min_chars: int = 30,
+    max_pages: int | None = 60,
 ) -> ExtractedDocument:
     ext = path.suffix.lower()
     if ext == ".pdf":
-        return extract_pdf(path, ocr_backend=ocr_backend, pdf_ocr_min_chars=pdf_ocr_min_chars)
+        return extract_pdf(
+            path,
+            ocr_backend=ocr_backend,
+            pdf_ocr_min_chars=pdf_ocr_min_chars,
+            max_pages=max_pages,
+        )
     if ext == ".docx":
         return extract_docx(path)
     if ext in {".txt", ".md", ".csv", ".tsv", ".json", ".log"}:

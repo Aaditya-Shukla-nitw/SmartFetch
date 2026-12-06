@@ -67,8 +67,39 @@ class IndexingPipeline:
 
         self._queue: queue.Queue[tuple[str, int | None, bool] | None] = queue.Queue()
         self._pending_paths: set[str] = set()
+        self._cancelled_roots: set[int] = set()
+        self._pause_event = threading.Event()
+        self._pause_event.set()  # Set = running, Clear = paused
         self._worker_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+
+    @property
+    def is_paused(self) -> bool:
+        return not self._pause_event.is_set()
+
+    def pause(self) -> None:
+        self._pause_event.clear()
+
+    def resume(self) -> None:
+        self._pause_event.set()
+
+    def _wait_if_paused(self, root_id: int | None) -> bool:
+        """Block cleanly at 0% CPU while paused; return True if cancelled while waiting."""
+        while not self._pause_event.is_set():
+            if self.is_root_cancelled(root_id):
+                return True
+            self._pause_event.wait(timeout=0.1)
+        return self.is_root_cancelled(root_id)
+
+    def cancel_root(self, root_id: int) -> None:
+        with self._stats_lock:
+            self._cancelled_roots.add(int(root_id))
+
+    def is_root_cancelled(self, root_id: int | None) -> bool:
+        if root_id is None:
+            return False
+        with self._stats_lock:
+            return int(root_id) in self._cancelled_roots
 
     def is_supported_file(self, path: Path) -> bool:
         return path.suffix.lower() in self.settings.supported_image_exts
@@ -203,6 +234,9 @@ class IndexingPipeline:
 
         try:
             for start in range(0, total, eff_batch):
+                if self._wait_if_paused(root_id):
+                    counts["cancelled"] = 1
+                    break
                 slice_paths = paths[start : start + eff_batch]
                 batch_results = self._process_batch(
                     slice_paths,
@@ -210,6 +244,9 @@ class IndexingPipeline:
                     force=force,
                     known_dhashes=known_dhashes,
                 )
+                if self.is_root_cancelled(root_id):
+                    counts["cancelled"] = 1
+                    break
                 for fpath, outcome in batch_results:
                     completed += 1
                     if outcome == "deduplicated":
@@ -446,7 +483,8 @@ class IndexingPipeline:
             outcomes.append((prep.canon_path, "deduplicated" if is_intra_exact else "indexed"))
 
         if new_contents or file_links:
-            self.file_repo.commit_batch(new_contents, file_links)
+            if not self.is_root_cancelled(root_id):
+                self.file_repo.commit_batch(new_contents, file_links)
             # Refresh known_dhashes with newly committed contents for subsequent batches
             if max_hamming >= 0 and new_contents:
                 for item in new_contents:
@@ -478,6 +516,8 @@ class IndexingPipeline:
     ) -> dict[str, int]:
         canon_root = self.platform.normalize_path(folder)
         root_rec = self.root_repo.add_root(canon_root, recursive=recursive)
+        with self._stats_lock:
+            self._cancelled_roots.discard(root_rec.id)
         files = self.discover_files(canon_root, recursive=recursive)
         return self.index_paths(
             files,
@@ -532,7 +572,13 @@ class IndexingPipeline:
                 break
             canon, root_id, force = item
             try:
+                if root_id is not None:
+                    active_ids = {r.id for r in self.root_repo.list_roots()}
+                    if root_id not in active_ids:
+                        continue
                 self.index_file(canon, root_id=root_id, force=force)
+            except Exception as exc:
+                logger.warning("Background index_file skipped for %s (root_id=%s): %s", canon, root_id, exc)
             finally:
                 with self._stats_lock:
                     self._pending_paths.discard(canon)

@@ -1,0 +1,590 @@
+"""Phase 1 automated tests for the PySide6 SmartVault Desktop Window & Drag-and-Drop helpers."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtCore import QMimeData, QUrl
+from PySide6.QtWidgets import QApplication
+
+from sfs.config import Settings
+from sfs.container import SfsContainer
+from sfs.desktop.drag_drop import build_file_mime_data, extract_dropped_folders
+from sfs.desktop.main_window import SmartVaultWindow
+from tests.conftest import CountingVisionEmbedder
+from tests.test_docs_ocr import MockTextEmbedder
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
+
+
+@pytest.fixture()
+def window_container(tmp_path: Path):
+    settings = Settings(data_dir=tmp_path / "data", models_dir=tmp_path / "models")
+    c = SfsContainer(
+        settings=settings,
+        vision_embedder=CountingVisionEmbedder(),
+        text_embedder=MockTextEmbedder(),
+    )
+    yield c
+    c.close()
+
+
+def test_extract_dropped_folders_filters_files_and_deduplicates(tmp_path: Path) -> None:
+    folder_a = tmp_path / "Photos"
+    folder_b = tmp_path / "Docs"
+    plain_file = tmp_path / "note.txt"
+    folder_a.mkdir()
+    folder_b.mkdir()
+    plain_file.write_text("hello", encoding="utf-8")
+
+    mime = QMimeData()
+    mime.setUrls(
+        [
+            QUrl.fromLocalFile(str(folder_a)),
+            QUrl.fromLocalFile(str(plain_file)),
+            QUrl.fromLocalFile(str(folder_a)),
+            QUrl.fromLocalFile(str(folder_b)),
+        ]
+    )
+
+    folders = extract_dropped_folders(mime)
+    assert folders == [str(folder_a.resolve()), str(folder_b.resolve())]
+
+
+def test_build_file_mime_data_creates_native_local_urls(tmp_path: Path) -> None:
+    f1 = tmp_path / "invoice.pdf"
+    f1.write_bytes(b"%PDF-1.4")
+    missing = tmp_path / "does_not_exist.pdf"
+
+    mime = build_file_mime_data([f1, missing])
+    assert mime.hasUrls()
+    urls = mime.urls()
+    assert len(urls) == 1
+    assert Path(urls[0].toLocalFile()).resolve() == f1.resolve()
+    assert str(f1.resolve()) in mime.text()
+
+
+def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -> None:
+    win = SmartVaultWindow(test_container)
+    try:
+        assert win._crumb_lbl.text() == "Home"
+        assert not win._btn_back.isEnabled()
+        assert not win._btn_fwd.isEnabled()
+
+        win.navigate_to("folders")
+        assert win._crumb_lbl.text() == "Indexed Folders"
+        assert win._btn_back.isEnabled()
+        assert not win._btn_fwd.isEnabled()
+
+        win.go_back()
+        assert win._crumb_lbl.text() == "Home"
+        assert not win._btn_back.isEnabled()
+        assert win._btn_fwd.isEnabled()
+
+        win.go_forward()
+        assert win._crumb_lbl.text() == "Indexed Folders"
+
+        win.set_engine_ready(True)
+        assert win._status_pill.text() == "Ready"
+        assert win._status_pill.property("state") == "ready"
+
+        win.refresh_counts()
+        assert win._meter_counts.text() == "0 photos • 0 docs"
+    finally:
+        win.close()
+
+
+def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
+    qapp, window_container, sample_images_dir, tmp_path: Path
+) -> None:
+    """Regression test: removing a Photo or Doc root must sync monitor cleanly and vanish immediately."""
+    docs_dir = tmp_path / "sample_docs"
+    docs_dir.mkdir()
+    (docs_dir / "receipt.txt").write_text("Electricity Bill Account 99812 Total Rs 1450", encoding="utf-8")
+
+    window_container.monitor.start()
+    window_container.pipeline.index_directory(sample_images_dir["root"], recursive=True)
+    window_container.doc_pipeline.index_directory(docs_dir, recursive=True)
+
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        fv = win.folders_view
+
+        assert fv._photo_list.count() == 1
+        assert fv._doc_list.count() == 1
+        assert "3 photos" in fv._photo_count_lbl.text()
+        assert "1 doc" in fv._doc_count_lbl.text()
+        assert "1 chunks" in fv._doc_count_lbl.text()
+
+        # Remove Doc root -> must disappear immediately without changing tabs
+        fv._doc_list.setCurrentRow(0)
+        fv._remove_doc_root()
+        assert fv._doc_list.count() == 0
+        assert "0 docs • 0 chunks" in fv._doc_count_lbl.text()
+        assert "0 docs" in win._meter_counts.text()
+
+        # Remove Photo root -> must call monitor.sync_roots() (no AttributeError) & disappear immediately
+        fv._photo_list.setCurrentRow(0)
+        fv._remove_photo_root()
+        assert fv._photo_list.count() == 0
+        assert "0 photos" in fv._photo_count_lbl.text()
+        assert "0 photos • 0 docs" == win._meter_counts.text()
+    finally:
+        win.close()
+        window_container.monitor.stop()
+
+
+def test_folders_view_live_progress_poll_updates_counts_and_banner(
+    qapp, window_container, tmp_path: Path
+) -> None:
+    """Regression test: _poll_live_progress updates per-panel doc/chunk progress bars and sidebar meter live."""
+    docs_dir = tmp_path / "live_docs"
+    docs_dir.mkdir()
+    (docs_dir / "notes.txt").write_text("Quarterly budget and invoice summary for 2026.", encoding="utf-8")
+    window_container.doc_pipeline.index_directory(docs_dir, recursive=True)
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        with window_container.doc_pipeline._lock:
+            window_container.doc_pipeline._indexing = True
+            window_container.doc_pipeline._processed = 1
+            window_container.doc_pipeline._total_to_index = 4
+            window_container.doc_pipeline._current_file = str(docs_dir / "notes.txt")
+
+        fv._poll_live_progress()
+
+        assert "1/4" in fv._doc_count_lbl.text()
+        assert "1 chunks" in fv._doc_count_lbl.text()
+        assert "notes.txt" in fv._doc_prog_lbl.text()
+        assert fv._doc_prog_bar.maximum() == 4
+        assert fv._doc_prog_bar.value() == 1
+        assert "1 docs" in win._meter_counts.text()
+    finally:
+        with window_container.doc_pipeline._lock:
+            window_container.doc_pipeline._indexing = False
+            window_container.doc_pipeline._current_file = None
+        win.close()
+
+
+def test_photo_and_doc_indexing_run_in_parallel_independently(
+    qapp, window_container, tmp_path: Path, monkeypatch
+) -> None:
+    """Regression test: Photo indexing and Document indexing must execute simultaneously on separate threads."""
+    import threading
+    import time
+
+    photo_dir = tmp_path / "p_dir"
+    doc_dir = tmp_path / "d_dir"
+    photo_dir.mkdir()
+    doc_dir.mkdir()
+
+    # A 2-party barrier will ONLY succeed if both workers run concurrently at the exact same time!
+    barrier = threading.Barrier(2, timeout=5.0)
+    thread_ids: dict[str, int] = {}
+
+    def _fake_photo_index(folder, recursive=True):
+        thread_ids["photos"] = threading.get_ident()
+        barrier.wait()
+        return {"indexed": 2, "skipped": 0}
+
+    def _fake_doc_index(folder, recursive=True):
+        thread_ids["docs"] = threading.get_ident()
+        barrier.wait()
+        return {"indexed": 3, "skipped": 0, "failed": 0}
+
+    monkeypatch.setattr(window_container.pipeline, "index_directory", _fake_photo_index)
+    monkeypatch.setattr(window_container.doc_pipeline, "index_directory", _fake_doc_index)
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        fv.enqueue_folders([str(doc_dir)], "docs")
+        fv.enqueue_folders([str(photo_dir)], "photos")
+
+        # Both independent workers must be active at the same time
+        assert fv._doc_worker is not None
+        assert fv._photo_worker is not None
+
+        deadline = time.monotonic() + 6.0
+        while (fv._doc_worker is not None or fv._photo_worker is not None) and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert fv._doc_worker is None
+        assert fv._photo_worker is None
+        assert "photos" in thread_ids and "docs" in thread_ids
+        assert thread_ids["photos"] != thread_ids["docs"]
+    finally:
+        win.close()
+
+
+def test_reconcile_worker_runs_photo_and_doc_reconcile_in_parallel(
+    qapp, window_container, monkeypatch
+) -> None:
+    """Regression test: Re-sync All Folders runs Photo and Document reconciliation concurrently."""
+    import threading
+    import time
+
+    barrier = threading.Barrier(2, timeout=5.0)
+    tids: dict[str, int] = {}
+
+    def _rec_photos():
+        tids["photos"] = threading.get_ident()
+        barrier.wait()
+        return {"reconciled": 0}
+
+    def _rec_docs():
+        tids["docs"] = threading.get_ident()
+        barrier.wait()
+        return {"reconciled": 0}
+
+    monkeypatch.setattr(window_container.reconciler, "reconcile_all_roots", _rec_photos)
+    monkeypatch.setattr(window_container.doc_pipeline, "reconcile_all_roots", _rec_docs)
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        fv.reconcile_all()
+        deadline = time.monotonic() + 6.0
+        while fv._reconcile_worker is not None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert fv._reconcile_worker is None
+        assert "photos" in tids and "docs" in tids
+        assert tids["photos"] != tids["docs"]
+    finally:
+        win.close()
+
+
+def test_background_worker_survives_deleted_root_without_foreign_key_crash(
+    test_container, sample_images_dir
+) -> None:
+    """Regression test: deleting a watched root while a file is queued must not crash sfs-index-worker."""
+    canon_root = test_container.platform.normalize_path(sample_images_dir["root"])
+    root = test_container.root_repo.add_root(canon_root, recursive=True)
+    deleted_root_id = root.id
+
+    test_container.pipeline.start_worker()
+    try:
+        # Remove the root first, then enqueue a stale event referencing the deleted root_id
+        test_container.root_repo.remove_root(deleted_root_id, purge_files=True)
+        test_container.pipeline.enqueue_path(sample_images_dir["sunset"], root_id=deleted_root_id, force=True)
+        assert test_container.pipeline.wait_until_idle(timeout=5.0)
+
+        # Worker thread must still be alive and zero orphan rows inserted
+        assert test_container.pipeline._worker_thread is not None
+        assert test_container.pipeline._worker_thread.is_alive()
+        assert test_container.pipeline.get_status().total_indexed_files == 0
+    finally:
+        test_container.pipeline.stop_worker()
+
+
+def test_sigint_handler_closes_window_and_triggers_quit(qapp, window_container) -> None:
+    """Regression test: Ctrl+C (SIGINT & Win32 CTRL_C_EVENT) closes SmartVaultWindow and triggers quit."""
+    import signal
+    import sys
+    import time
+    from sfs.desktop.app import install_sigint_quit
+
+    prev_handler = signal.getsignal(signal.SIGINT)
+    win = SmartVaultWindow(window_container)
+    win.show()
+    quit_called = {"value": False}
+
+    timer, interrupted, handler = install_sigint_quit(
+        qapp,
+        win,
+        interval_ms=20,
+        on_quit=lambda: quit_called.__setitem__("value", True),
+        enable_win32_console_handler=True,
+    )
+    try:
+        if sys.platform == "win32":
+            win32_cb = getattr(timer, "_win32_ctrl_handler", None)
+            assert win32_cb is not None
+            # Simulate native Windows CTRL_C_EVENT (0) from PowerShell/CMD
+            assert bool(win32_cb(0)) is True
+        else:
+            handler(signal.SIGINT, None)
+        assert interrupted["flag"] is True
+
+        deadline = time.monotonic() + 2.0
+        while not quit_called["value"] and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+        assert quit_called["value"] is True
+        assert not win.isVisible()
+    finally:
+        timer.stop()
+        signal.signal(signal.SIGINT, prev_handler)
+        win.close()
+
+
+def test_real_concurrent_photo_and_doc_indexing_writes_sqlite_cleanly(
+    qapp, window_container, sample_images_dir, tmp_path: Path
+) -> None:
+    """Real end-to-end concurrency test: Photo and Doc pipelines write to SQLite simultaneously with zero mocks."""
+    import time
+
+    docs_dir = tmp_path / "real_docs"
+    docs_dir.mkdir()
+    (docs_dir / "invoice_1.txt").write_text("Monthly electricity invoice account 44551 total Rs 1200.", encoding="utf-8")
+    (docs_dir / "invoice_2.md").write_text("# Rent Receipt\nPaid Rs 15000 for October 2026.", encoding="utf-8")
+
+    window_container.monitor.start()
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        fv.enqueue_folders([str(docs_dir)], "docs")
+        fv.enqueue_folders([str(sample_images_dir["root"])], "photos")
+
+        deadline = time.monotonic() + 10.0
+        while (fv._doc_worker is not None or fv._photo_worker is not None) and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert fv._doc_worker is None
+        assert fv._photo_worker is None
+        assert fv._banner.property("error") is not True
+        assert fv._photo_list.count() == 1
+        assert fv._doc_list.count() == 1
+        assert win._meter_counts.text() == "3 photos • 2 docs"
+        assert "3 photos" in fv._photo_count_lbl.text()
+        assert "2 docs • 2 chunks" in fv._doc_count_lbl.text()
+    finally:
+        win.close()
+        window_container.monitor.stop()
+
+
+def test_error_reporting_surfaces_red_status_pill_and_error_banner(
+    qapp, window_container, monkeypatch
+) -> None:
+    """Regression test: engine & worker failures must surface honestly in red instead of faking Ready."""
+    import time
+
+    win = SmartVaultWindow(window_container)
+    try:
+        # 1. Startup/engine error turns pill red with tooltip + red banner
+        win.set_engine_error("Model startup error — Vision model: missing weights")
+        assert win._status_pill.text() == "Error"
+        assert win._status_pill.property("state") == "error"
+        assert "missing weights" in win._status_pill.toolTip()
+        assert win.folders_view._banner.property("error") is True
+        assert "missing weights" in win.folders_view._banner_text.text()
+
+        # 2. Failing background indexing worker surfaces red error banner
+        def _boom(_folder, recursive=True):
+            raise RuntimeError("disk permission denied")
+
+        monkeypatch.setattr(window_container.doc_pipeline, "index_directory", _boom)
+        win.folders_view.enqueue_folders(["C:/nonexistent_dir"], "docs")
+        deadline = time.monotonic() + 5.0
+        while win.folders_view._doc_worker is not None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert win.folders_view._banner.property("error") is True
+        assert "disk permission denied" in win.folders_view._banner_text.text()
+    finally:
+        win.close()
+
+
+def test_removing_doc_folder_mid_indexing_cancels_loop_and_leaves_zero_orphan_chunks(
+    window_container, tmp_path: Path
+) -> None:
+    """Regression test: removing a document folder while indexing stops the loop and leaves 0 orphan chunks."""
+    docs_dir = tmp_path / "cancel_docs"
+    docs_dir.mkdir()
+    for i in range(8):
+        (docs_dir / f"doc_{i:02d}.txt").write_text(
+            f"Document number {i} containing unique financial invoice content #{i * 100}.",
+            encoding="utf-8",
+        )
+
+    processed_calls: list[int] = []
+
+    def _on_progress(idx: int, total: int, fpath: Path, outcome: str) -> None:
+        processed_calls.append(idx)
+        if idx == 1:
+            roots = window_container.doc_root_repo.list_roots()
+            assert len(roots) == 1
+            window_container.doc_pipeline.remove_root(roots[0].id)
+
+    summary = window_container.doc_pipeline.index_directory(docs_dir, recursive=True, on_progress=_on_progress)
+    assert summary.get("cancelled") == 1
+    assert len(processed_calls) == 1  # Stopped right after file 1, did not process remaining 7
+    assert window_container.doc_repo.count_files() == 0
+    assert window_container.doc_repo.count_chunks() == 0
+
+
+def test_removing_photo_folder_mid_indexing_cancels_remaining_batches(
+    window_container, sample_images_dir
+) -> None:
+    """Regression test: cancelling a photo root mid-indexing stops remaining batches and leaves 0 files."""
+    processed_calls: list[int] = []
+
+    def _on_progress(completed: int, total: int, fpath: Path, outcome: str) -> None:
+        processed_calls.append(completed)
+        if completed == 1:
+            roots = window_container.root_repo.list_roots()
+            assert len(roots) == 1
+            window_container.pipeline.cancel_root(roots[0].id)
+            window_container.root_repo.remove_root(roots[0].id, purge_files=True)
+
+    summary = window_container.pipeline.index_directory(
+        sample_images_dir["root"],
+        recursive=True,
+        batch_size=1,
+        on_progress=_on_progress,
+    )
+    assert summary.get("cancelled") == 1
+    assert len(processed_calls) == 1
+    assert window_container.pipeline.get_status().total_indexed_files == 0
+
+
+def test_docs_index_smallest_files_first_and_caps_huge_file_chunks(
+    window_container, tmp_path: Path
+) -> None:
+    """Regression test: small docs index before huge files, and huge files are capped at doc_max_chunks_per_file."""
+    docs_dir = tmp_path / "ordered_docs"
+    docs_dir.mkdir()
+
+    # Alphabetically first ("00_huge.txt") but huge (~5,000 words); small ("zz_tiny.txt") is alphabetically last
+    huge_text = " ".join(f"chapter word{i}" for i in range(5000))
+    (docs_dir / "00_huge.txt").write_text(huge_text, encoding="utf-8")
+    (docs_dir / "zz_tiny.txt").write_text("Small electricity receipt invoice 2026.", encoding="utf-8")
+
+    window_container.settings.doc_max_chunks_per_file = 5
+    seen_order: list[str] = []
+
+    def _on_progress(idx: int, total: int, fpath: Path, outcome: str) -> None:
+        seen_order.append(fpath.name)
+
+    summary = window_container.doc_pipeline.index_directory(docs_dir, recursive=True, on_progress=_on_progress)
+    assert summary["indexed"] == 2
+    assert seen_order == ["zz_tiny.txt", "00_huge.txt"]
+    # 1 chunk for tiny file + capped 5 chunks for huge file = 6 total chunks (not 20+)
+    assert window_container.doc_repo.count_chunks() == 6
+
+
+def test_independent_safe_pause_and_resume_for_photos_and_docs(
+    window_container, sample_images_dir, tmp_path: Path
+) -> None:
+    """Regression test: pausing Docs parks it cleanly without blocking Photos, and Resume finishes all docs."""
+    import threading
+    import time
+
+    docs_dir = tmp_path / "pause_docs"
+    docs_dir.mkdir()
+    for i in range(5):
+        (docs_dir / f"file_{i}.txt").write_text(f"Invoice item {i} for pause/resume test.", encoding="utf-8")
+
+    paused_after_first = threading.Event()
+    processed_docs: list[int] = []
+    doc_result: dict[str, int] = {}
+
+    def _on_doc_progress(idx: int, total: int, fpath: Path, outcome: str) -> None:
+        processed_docs.append(idx)
+        if idx == 1:
+            window_container.doc_pipeline.pause()
+            paused_after_first.set()
+
+    def _run_docs() -> None:
+        doc_result.update(
+            window_container.doc_pipeline.index_directory(docs_dir, recursive=True, on_progress=_on_doc_progress)
+        )
+
+    t = threading.Thread(target=_run_docs, daemon=True)
+    t.start()
+    assert paused_after_first.wait(timeout=5.0)
+    time.sleep(0.2)
+
+    # Docs is paused at 1 file; Photos is completely unaffected and indexes immediately!
+    assert window_container.doc_pipeline.is_paused is True
+    assert window_container.pipeline.is_paused is False
+    assert len(processed_docs) == 1
+
+    photo_summary = window_container.pipeline.index_directory(sample_images_dir["root"], recursive=True)
+    assert photo_summary["indexed"] == 3
+    assert len(processed_docs) == 1  # Docs stayed safely parked while Photos ran
+
+    # Resume Docs -> finishes remaining 4 files cleanly
+    window_container.doc_pipeline.resume()
+    t.join(timeout=5.0)
+    assert not t.is_alive()
+    assert doc_result.get("indexed") == 5
+    assert window_container.doc_repo.count_files() == 5
+
+
+def test_folders_view_pause_buttons_and_cancel_while_paused(
+    qapp, window_container, tmp_path: Path
+) -> None:
+    """Regression test: Pause/Resume UI buttons toggle independently, and deleting a paused folder exits cleanly."""
+    import threading
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        assert fv._btn_pause_photos.text() == "Pause"
+        assert fv._btn_pause_docs.text() == "Pause"
+
+        # Pause Photos only
+        fv._btn_pause_photos.click()
+        assert window_container.pipeline.is_paused is True
+        assert window_container.doc_pipeline.is_paused is False
+        assert fv._btn_pause_photos.text() == "Resume"
+        assert fv._btn_pause_docs.text() == "Pause"
+
+        # Resume Photos, Pause Docs only
+        fv._btn_pause_photos.click()
+        fv._btn_pause_docs.click()
+        assert window_container.pipeline.is_paused is False
+        assert window_container.doc_pipeline.is_paused is True
+        assert fv._btn_pause_docs.text() == "Resume"
+
+        # Verify cancelling a paused doc folder exits immediately without deadlocking
+        docs_dir = tmp_path / "paused_cancel_docs"
+        docs_dir.mkdir()
+        (docs_dir / "a.txt").write_text("First file content.", encoding="utf-8")
+        (docs_dir / "b.txt").write_text("Second file content.", encoding="utf-8")
+
+        out: dict[str, int] = {}
+        t = threading.Thread(
+            target=lambda: out.update(window_container.doc_pipeline.index_directory(docs_dir, recursive=True)),
+            daemon=True,
+        )
+        t.start()
+
+        # Wait until root is registered, then remove it while paused
+        import time
+
+        deadline = time.monotonic() + 3.0
+        while not window_container.doc_root_repo.list_roots() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        roots = window_container.doc_root_repo.list_roots()
+        assert len(roots) == 1
+        window_container.doc_pipeline.remove_root(roots[0].id)
+
+        t.join(timeout=3.0)
+        assert not t.is_alive()
+        assert out.get("cancelled") == 1
+        assert window_container.doc_repo.count_files() == 0
+        assert window_container.doc_repo.count_chunks() == 0
+    finally:
+        window_container.pipeline.resume()
+        window_container.doc_pipeline.resume()
+        win.close()

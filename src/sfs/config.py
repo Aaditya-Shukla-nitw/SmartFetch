@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     doc_dim: int = 384
     doc_chunk_words: int = 280
     doc_chunk_overlap: int = 40
+    doc_max_pages_per_pdf: int = 60
+    doc_max_chunks_per_file: int = 80
     doc_binary_candidate_pool: int = 100
     doc_pdf_ocr_min_chars: int = 30
     supported_doc_exts: set[str] = Field(

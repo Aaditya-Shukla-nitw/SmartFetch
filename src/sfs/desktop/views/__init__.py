@@ -1,0 +1,1 @@
+"""SmartVault Desktop Window views."""
