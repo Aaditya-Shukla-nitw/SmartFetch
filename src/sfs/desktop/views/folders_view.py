@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import deque
 from typing import Literal
 
-from PySide6.QtCore import Qt, QThreadPool, Signal
+from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -35,7 +35,14 @@ class FoldersView(QWidget):
         self._pool = QThreadPool.globalInstance()
         self._queue: deque[tuple[str, Literal["photos", "docs"]]] = deque()
         self._active_worker = None
+        self._active_kind: Literal["photos", "docs"] | None = None
+        self._active_folder: str = ""
         self._reconcile_worker = None
+
+        # Poll live counts & progress while indexing or re-syncing runs in background
+        self._progress_timer = QTimer(self)
+        self._progress_timer.setInterval(400)
+        self._progress_timer.timeout.connect(self._poll_live_progress)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 22, 28, 22)
@@ -187,15 +194,46 @@ class FoldersView(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, r.id)
             self._doc_list.addItem(item)
 
-        try:
-            photos = self.container.pipeline.get_status().total_indexed_files
-            doc_status = self.container.doc_pipeline.get_status()
-            self._photo_count_lbl.setText(f"{photos} photo{'s' if photos != 1 else ''}")
-            self._doc_count_lbl.setText(
-                f"{doc_status.total_documents} doc{'s' if doc_status.total_documents != 1 else ''} • {doc_status.total_chunks} chunks"
+        self._update_count_labels()
+
+    def _update_count_labels(self) -> None:
+        p_status = self.container.pipeline.get_status()
+        d_status = self.container.doc_pipeline.get_status()
+
+        photos = p_status.total_indexed_files
+        if p_status.current_file or p_status.queued > 0:
+            self._photo_count_lbl.setText(
+                f"{photos} photo{'s' if photos != 1 else ''} • {p_status.processed} processed"
             )
-        except Exception:
-            pass
+        else:
+            self._photo_count_lbl.setText(f"{photos} photo{'s' if photos != 1 else ''}")
+
+        docs = d_status.total_docs
+        chunks = d_status.total_chunks
+        if d_status.indexing and d_status.total_to_index > 0:
+            self._doc_count_lbl.setText(
+                f"{docs} doc{'s' if docs != 1 else ''} • {chunks} chunks ({d_status.processed}/{d_status.total_to_index})"
+            )
+        else:
+            self._doc_count_lbl.setText(
+                f"{docs} doc{'s' if docs != 1 else ''} • {chunks} chunks"
+            )
+
+    def _poll_live_progress(self) -> None:
+        self._update_count_labels()
+        self.counts_changed.emit()
+        if self._active_kind == "docs":
+            d_status = self.container.doc_pipeline.get_status()
+            if d_status.total_to_index > 0:
+                self._show_banner(
+                    f"Indexing Documents & OCR: {d_status.processed} / {d_status.total_to_index} files "
+                    f"({d_status.total_docs} docs • {d_status.total_chunks} chunks)..."
+                )
+        elif self._active_kind == "photos":
+            p_status = self.container.pipeline.get_status()
+            self._show_banner(
+                f"Indexing Photos: {p_status.processed} processed ({p_status.total_indexed_files} indexed)..."
+            )
 
     def _pick_folder(self, kind: Literal["photos", "docs"]) -> None:
         title = "Select Photo Folder" if kind == "photos" else "Select Document & OCR Folder"
@@ -213,13 +251,21 @@ class FoldersView(QWidget):
     def _start_next_queued(self) -> None:
         if not self._queue:
             self._active_worker = None
+            self._active_kind = None
+            self._active_folder = ""
+            if self._reconcile_worker is None:
+                self._progress_timer.stop()
             self.busy_changed.emit(False, "Ready")
             return
         folder, kind = self._queue.popleft()
+        self._active_kind = kind
+        self._active_folder = folder
         label = "Photos" if kind == "photos" else "Documents & OCR"
         msg = f"Indexing {label}: {folder}..."
         self._show_banner(msg)
         self.busy_changed.emit(True, f"Indexing {label}...")
+        if not self._progress_timer.isActive():
+            self._progress_timer.start()
 
         worker = make_qt_index_worker(self.container, folder, kind)
         self._active_worker = worker
@@ -229,8 +275,10 @@ class FoldersView(QWidget):
 
     def _on_index_done(self, kind: str, summary: dict) -> None:
         self._active_worker = None
+        self._active_kind = None
+        self._active_folder = ""
         if kind == "photos":
-            self.container.monitor.refresh_watches()
+            self.container.monitor.sync_roots()
             indexed = summary.get("indexed", 0)
             skipped = summary.get("skipped", 0)
             self._show_banner(f"Photo indexing complete — {indexed} new, {skipped} unchanged.")
@@ -246,14 +294,20 @@ class FoldersView(QWidget):
         if self._queue:
             self._start_next_queued()
         else:
+            if self._reconcile_worker is None:
+                self._progress_timer.stop()
             self.busy_changed.emit(False, "Ready")
 
     def _on_index_failed(self, err: str) -> None:
         self._active_worker = None
+        self._active_kind = None
+        self._active_folder = ""
         self._show_banner(f"Indexing failed: {err}")
         if self._queue:
             self._start_next_queued()
         else:
+            if self._reconcile_worker is None:
+                self._progress_timer.stop()
             self.busy_changed.emit(False, "Ready")
 
     def _remove_photo_root(self) -> None:
@@ -262,7 +316,7 @@ class FoldersView(QWidget):
             return
         root_id = int(item.data(Qt.ItemDataRole.UserRole))
         self.container.root_repo.remove_root(root_id, purge_files=True)
-        self.container.monitor.refresh_watches()
+        self.container.monitor.sync_roots()
         self.refresh_lists()
         self.counts_changed.emit()
         self._show_banner("Removed photo folder and cleaned up its index entries.")
@@ -283,6 +337,8 @@ class FoldersView(QWidget):
         self._btn_resync.setEnabled(False)
         self._show_banner("Re-syncing all Photo and Document folders in the background...")
         self.busy_changed.emit(True, "Re-syncing...")
+        if not self._progress_timer.isActive():
+            self._progress_timer.start()
         worker = make_qt_reconcile_worker(self.container)
         self._reconcile_worker = worker
         worker.signals.finished.connect(self._on_reconcile_done)
@@ -291,6 +347,8 @@ class FoldersView(QWidget):
 
     def _on_reconcile_done(self, _summary: dict) -> None:
         self._reconcile_worker = None
+        if self._active_worker is None:
+            self._progress_timer.stop()
         self._btn_resync.setEnabled(True)
         self.refresh_lists()
         self.counts_changed.emit()
@@ -299,6 +357,8 @@ class FoldersView(QWidget):
 
     def _on_reconcile_failed(self, err: str) -> None:
         self._reconcile_worker = None
+        if self._active_worker is None:
+            self._progress_timer.stop()
         self._btn_resync.setEnabled(True)
         self._show_banner(f"Re-sync failed: {err}")
         self.busy_changed.emit(False, "Ready")

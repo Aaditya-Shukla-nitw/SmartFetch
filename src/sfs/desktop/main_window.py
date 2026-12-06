@@ -403,9 +403,6 @@ class SmartVaultWindow(QMainWindow):
             self.set_engine_ready(self._engine_ready)
 
     def refresh_counts(self) -> None:
-        try:
-            photos = self.container.pipeline.get_status().total_indexed_files
-            docs = self.container.doc_pipeline.get_status().total_documents
-            self._meter_counts.setText(f"{photos} photos • {docs} docs")
-        except Exception:
-            pass
+        photos = self.container.pipeline.get_status().total_indexed_files
+        docs = self.container.doc_pipeline.get_status().total_docs
+        self._meter_counts.setText(f"{photos} photos • {docs} docs")

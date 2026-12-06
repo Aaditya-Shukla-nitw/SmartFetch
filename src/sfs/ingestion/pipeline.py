@@ -532,7 +532,13 @@ class IndexingPipeline:
                 break
             canon, root_id, force = item
             try:
+                if root_id is not None:
+                    active_ids = {r.id for r in self.root_repo.list_roots()}
+                    if root_id not in active_ids:
+                        continue
                 self.index_file(canon, root_id=root_id, force=force)
+            except Exception as exc:
+                logger.warning("Background index_file skipped for %s (root_id=%s): %s", canon, root_id, exc)
             finally:
                 with self._stats_lock:
                     self._pending_paths.discard(canon)

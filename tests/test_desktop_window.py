@@ -11,8 +11,12 @@ import pytest
 from PySide6.QtCore import QMimeData, QUrl
 from PySide6.QtWidgets import QApplication
 
+from sfs.config import Settings
+from sfs.container import SfsContainer
 from sfs.desktop.drag_drop import build_file_mime_data, extract_dropped_folders
 from sfs.desktop.main_window import SmartVaultWindow
+from tests.conftest import CountingVisionEmbedder
+from tests.test_docs_ocr import MockTextEmbedder
 
 
 @pytest.fixture(scope="module")
@@ -21,6 +25,18 @@ def qapp():
     if app is None:
         app = QApplication([])
     return app
+
+
+@pytest.fixture()
+def window_container(tmp_path: Path):
+    settings = Settings(data_dir=tmp_path / "data", models_dir=tmp_path / "models")
+    c = SfsContainer(
+        settings=settings,
+        vision_embedder=CountingVisionEmbedder(),
+        text_embedder=MockTextEmbedder(),
+    )
+    yield c
+    c.close()
 
 
 def test_extract_dropped_folders_filters_files_and_deduplicates(tmp_path: Path) -> None:
@@ -87,3 +103,98 @@ def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -
         assert "docs" in win._meter_counts.text()
     finally:
         win.close()
+
+
+def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
+    qapp, window_container, sample_images_dir, tmp_path: Path
+) -> None:
+    """Regression test: removing a Photo or Doc root must sync monitor cleanly and vanish immediately."""
+    docs_dir = tmp_path / "sample_docs"
+    docs_dir.mkdir()
+    (docs_dir / "receipt.txt").write_text("Electricity Bill Account 99812 Total Rs 1450", encoding="utf-8")
+
+    window_container.monitor.start()
+    window_container.pipeline.index_directory(sample_images_dir["root"], recursive=True)
+    window_container.doc_pipeline.index_directory(docs_dir, recursive=True)
+
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        fv = win.folders_view
+
+        assert fv._photo_list.count() == 1
+        assert fv._doc_list.count() == 1
+        assert "3 photos" in fv._photo_count_lbl.text()
+        assert "1 doc" in fv._doc_count_lbl.text()
+        assert "1 chunks" in fv._doc_count_lbl.text()
+
+        # Remove Doc root -> must disappear immediately without changing tabs
+        fv._doc_list.setCurrentRow(0)
+        fv._remove_doc_root()
+        assert fv._doc_list.count() == 0
+        assert "0 docs • 0 chunks" in fv._doc_count_lbl.text()
+        assert "0 docs" in win._meter_counts.text()
+
+        # Remove Photo root -> must call monitor.sync_roots() (no AttributeError) & disappear immediately
+        fv._photo_list.setCurrentRow(0)
+        fv._remove_photo_root()
+        assert fv._photo_list.count() == 0
+        assert "0 photos" in fv._photo_count_lbl.text()
+        assert "0 photos • 0 docs" == win._meter_counts.text()
+    finally:
+        win.close()
+        window_container.monitor.stop()
+
+
+def test_folders_view_live_progress_poll_updates_counts_and_banner(
+    qapp, window_container, tmp_path: Path
+) -> None:
+    """Regression test: _poll_live_progress updates doc/chunk counts, banner, and sidebar meter live."""
+    docs_dir = tmp_path / "live_docs"
+    docs_dir.mkdir()
+    (docs_dir / "notes.txt").write_text("Quarterly budget and invoice summary for 2026.", encoding="utf-8")
+    window_container.doc_pipeline.index_directory(docs_dir, recursive=True)
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        fv._active_kind = "docs"
+        # Simulate in-progress indexing metrics
+        with window_container.doc_pipeline._lock:
+            window_container.doc_pipeline._indexing = True
+            window_container.doc_pipeline._processed = 1
+            window_container.doc_pipeline._total_to_index = 4
+
+        fv._poll_live_progress()
+
+        assert "1/4" in fv._doc_count_lbl.text()
+        assert "1 chunks" in fv._doc_count_lbl.text()
+        assert "1 / 4" in fv._banner_text.text()
+        assert "1 docs" in win._meter_counts.text()
+    finally:
+        with window_container.doc_pipeline._lock:
+            window_container.doc_pipeline._indexing = False
+        win.close()
+
+
+def test_background_worker_survives_deleted_root_without_foreign_key_crash(
+    test_container, sample_images_dir
+) -> None:
+    """Regression test: deleting a watched root while a file is queued must not crash sfs-index-worker."""
+    canon_root = test_container.platform.normalize_path(sample_images_dir["root"])
+    root = test_container.root_repo.add_root(canon_root, recursive=True)
+    deleted_root_id = root.id
+
+    test_container.pipeline.start_worker()
+    try:
+        # Remove the root first, then enqueue a stale event referencing the deleted root_id
+        test_container.root_repo.remove_root(deleted_root_id, purge_files=True)
+        test_container.pipeline.enqueue_path(sample_images_dir["sunset"], root_id=deleted_root_id, force=True)
+        assert test_container.pipeline.wait_until_idle(timeout=5.0)
+
+        # Worker thread must still be alive and zero orphan rows inserted
+        assert test_container.pipeline._worker_thread is not None
+        assert test_container.pipeline._worker_thread.is_alive()
+        assert test_container.pipeline.get_status().total_indexed_files == 0
+    finally:
+        test_container.pipeline.stop_worker()
