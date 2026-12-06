@@ -74,7 +74,8 @@ def cmd_index(
         console.print(
             Panel.fit(
                 f"Total discovered: [bold]{summary['total']}[/bold] in [cyan]{elapsed:.2f}s[/cyan] ({rate:.1f} images/sec)\n"
-                f"Indexed: [green]{summary['indexed']}[/green] (Deduplicated: {summary.get('deduplicated', 0)})  |  "
+                f"Indexed: [green]{summary['indexed']}[/green] "
+                f"(Exact dupes: {summary.get('deduplicated', 0)}, Near-dups: {summary.get('near_duplicates', 0)})  |  "
                 f"Skipped: [yellow]{summary['skipped']}[/yellow]  |  "
                 f"Failed: [red]{summary['failed']}[/red]\n"
                 f"DB location: [dim]{container.settings.db_path}[/dim]",

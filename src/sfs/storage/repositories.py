@@ -1,4 +1,4 @@
-"""Minimal repositories for pure visual semantic image storage and retrieval."""
+"""Repositories for binary 1-bit visual search, float16 exact reranking, and dHash near-dup dedup."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
-import sqlite_vec
 
 from sfs.core.types import FileRecord, WatchRoot
 from sfs.storage.db import Database
@@ -19,16 +18,32 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _serialize_vec(vec: np.ndarray | Sequence[float]) -> bytes:
+def _normalize_f32(vec: np.ndarray | Sequence[float]) -> np.ndarray:
     arr = np.asarray(vec, dtype=np.float32).reshape(-1)
-    return sqlite_vec.serialize_float32(arr.tolist())
+    norm = float(np.linalg.norm(arr))
+    if norm > 1e-12:
+        arr = arr / norm
+    return arr
+
+
+def _pack_binary(vec: np.ndarray | Sequence[float]) -> bytes:
+    """Quantize a vector to 1-bit sign bits (64 bytes for 512-dim — 32x smaller than float32)."""
+    arr = np.asarray(vec, dtype=np.float32).reshape(-1)
+    bits = (arr > 0.0).astype(np.uint8)
+    return np.packbits(bits, bitorder="little").tobytes()
+
+
+def _pack_float16(vec: np.ndarray | Sequence[float]) -> bytes:
+    """Serialize L2-normalized vector as compact float16 (1,024 bytes for 512-dim)."""
+    return _normalize_f32(vec).astype(np.float16).tobytes()
 
 
 @dataclass
 class NewContentPayload:
-    """Unique image content saved once in `contents` + `vec_image`."""
+    """Unique visual image content saved once in `contents` + `vec_image_bin`."""
 
     content_hash: str
+    dhash: int | None
     size_bytes: int
     width: int | None
     height: int | None
@@ -37,7 +52,7 @@ class NewContentPayload:
 
 @dataclass
 class FileLinkPayload:
-    """Image file path on disk pointing to its shared `content_hash`."""
+    """Image file path on disk pointing to a shared `content_hash` or existing `target_content_id`."""
 
     root_id: int | None
     path: str
@@ -49,6 +64,7 @@ class FileLinkPayload:
     volume_id: int | None
     file_index: int | None
     content_hash: str
+    target_content_id: int | None = None
 
 
 class WatchRootRepository:
@@ -112,14 +128,14 @@ _FILE_JOIN_SQL = """
 SELECT
     f.id, f.root_id, f.content_id, f.path, f.parent_dir, f.filename, f.ext,
     f.size_bytes, f.mtime_ns, f.volume_id, f.file_index, f.status,
-    c.content_hash, c.width, c.height, c.indexed_at
+    c.content_hash, c.dhash, c.width, c.height, c.indexed_at
 FROM files f
 JOIN contents c ON c.id = f.content_id
 """
 
 
 class FileRepository:
-    """Atomic persistence for shared image contents and file path mappings."""
+    """Atomic persistence for shared image contents (dHash + float16 + bit[]) and file paths."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -139,6 +155,7 @@ class FileRepository:
             volume_id=row["volume_id"],
             file_index=row["file_index"],
             content_hash=row["content_hash"],
+            dhash=row["dhash"],
             width=row["width"],
             height=row["height"],
             status=row["status"],
@@ -152,7 +169,7 @@ class FileRepository:
         ).fetchone()["c"]
         if ref_count > 0:
             return
-        conn.execute("DELETE FROM vec_image WHERE content_id = ?", (content_id,))
+        conn.execute("DELETE FROM vec_image_bin WHERE content_id = ?", (content_id,))
         conn.execute("DELETE FROM contents WHERE id = ?", (content_id,))
 
     @classmethod
@@ -171,12 +188,19 @@ class FileRepository:
         ).fetchone()
         return int(row["id"]) if row else None
 
+    def list_content_dhashes(self) -> list[tuple[int, int]]:
+        """Return (content_id, dhash) for all indexed contents for fast near-duplicate lookup."""
+        rows = self.db.get_conn().execute(
+            "SELECT id, dhash FROM contents WHERE dhash IS NOT NULL"
+        ).fetchall()
+        return [(int(r["id"]), int(r["dhash"])) for r in rows]
+
     def commit_batch(
         self,
         new_contents: Sequence[NewContentPayload],
         file_links: Sequence[FileLinkPayload],
     ) -> list[int]:
-        """Atomically insert new unique image contents + link all file paths in one transaction."""
+        """Atomically insert new unique image contents (bit[] + float16) + file path links."""
         now = _utc_now_iso()
         file_ids: list[int] = []
 
@@ -193,20 +217,31 @@ class FileRepository:
 
                 cur = conn.execute(
                     """
-                    INSERT INTO contents(content_hash, size_bytes, width, height, indexed_at)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO contents(
+                        content_hash, dhash, size_bytes, width, height, embedding_f16, indexed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (item.content_hash, item.size_bytes, item.width, item.height, now),
+                    (
+                        item.content_hash,
+                        item.dhash,
+                        item.size_bytes,
+                        item.width,
+                        item.height,
+                        _pack_float16(item.vision_embedding),
+                        now,
+                    ),
                 )
                 cid = int(cur.lastrowid)
                 hash_to_cid[item.content_hash] = cid
                 conn.execute(
-                    "INSERT INTO vec_image(content_id, embedding) VALUES (?, ?)",
-                    (cid, _serialize_vec(item.vision_embedding)),
+                    "INSERT INTO vec_image_bin(content_id, embedding) VALUES (?, vec_bit(?))",
+                    (cid, _pack_binary(item.vision_embedding)),
                 )
 
             for link in file_links:
-                cid = hash_to_cid.get(link.content_hash)
+                cid = link.target_content_id
+                if cid is None:
+                    cid = hash_to_cid.get(link.content_hash)
                 if cid is None:
                     row = conn.execute(
                         "SELECT id FROM contents WHERE content_hash = ?", (link.content_hash,)
@@ -332,7 +367,6 @@ class FileRepository:
         volume_id: int | None = None,
         file_index: int | None = None,
     ) -> None:
-        """Update file path/filename in place with ZERO vector or content changes."""
         with self.db.transaction() as conn:
             collision = conn.execute(
                 "SELECT id FROM files WHERE path = ? AND id != ?", (new_path, file_id)
@@ -407,24 +441,63 @@ class FileRepository:
 
 
 class SearchRepository:
-    """Pure visual cosine KNN query against `vec_image`."""
+    """Two-stage visual search: 1-bit Hamming candidate filter -> exact float16 cosine rerank."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    def knn_vision(self, query_vec: np.ndarray, k: int = 30) -> list[dict[str, Any]]:
+    def knn_vision(
+        self,
+        query_vec: np.ndarray,
+        k: int = 30,
+        candidate_pool: int = 100,
+    ) -> list[dict[str, Any]]:
         conn = self.db.get_conn()
-        total = conn.execute("SELECT COUNT(*) AS c FROM vec_image").fetchone()["c"]
+        total = conn.execute("SELECT COUNT(*) AS c FROM vec_image_bin").fetchone()["c"]
         if total == 0:
             return []
-        eff_k = min(int(k), int(total))
-        rows = conn.execute(
+
+        # Stage 1: Ultra-fast 1-bit Hamming KNN over 64-byte binary vectors
+        eff_pool = min(max(int(candidate_pool), int(k) * 4), int(total))
+        bin_rows = conn.execute(
             """
-            SELECT content_id, distance
-            FROM vec_image
-            WHERE embedding MATCH ? AND k = ?
+            SELECT content_id
+            FROM vec_image_bin
+            WHERE embedding MATCH vec_bit(?) AND k = ?
             ORDER BY distance ASC
             """,
-            (_serialize_vec(query_vec), eff_k),
+            (_pack_binary(query_vec), eff_pool),
         ).fetchall()
-        return [{"content_id": int(r["content_id"]), "distance": float(r["distance"])} for r in rows]
+        if not bin_rows:
+            return []
+
+        cand_ids = [int(r["content_id"]) for r in bin_rows]
+        placeholders = ",".join("?" for _ in cand_ids)
+
+        # Stage 2: Exact float16 cosine rescoring on only the top <= candidate_pool rows
+        vec_rows = conn.execute(
+            f"SELECT id, embedding_f16 FROM contents WHERE id IN ({placeholders})",
+            cand_ids,
+        ).fetchall()
+        if not vec_rows:
+            return []
+
+        q_norm = _normalize_f32(query_vec)
+        ids_out: list[int] = []
+        mat_rows: list[np.ndarray] = []
+        for r in vec_rows:
+            ids_out.append(int(r["id"]))
+            mat_rows.append(np.frombuffer(r["embedding_f16"], dtype=np.float16).astype(np.float32))
+
+        mat = np.vstack(mat_rows)
+        sims = mat @ q_norm  # exact cosine similarity (both query and stored vectors are unit-norm)
+        order = np.argsort(-sims)[: int(k)]
+
+        return [
+            {
+                "content_id": ids_out[int(idx)],
+                "similarity": float(sims[int(idx)]),
+                "distance": float(1.0 - sims[int(idx)]),
+            }
+            for idx in order
+        ]

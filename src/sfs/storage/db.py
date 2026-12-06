@@ -1,4 +1,4 @@
-"""Thread-safe SQLite connection manager with WAL and full-precision sqlite-vec."""
+"""Thread-safe SQLite connection manager with WAL and 1-bit binary sqlite-vec."""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ from typing import Iterator
 
 import sqlite_vec
 
-SCHEMA_VERSION = "3_visual_only"
+SCHEMA_VERSION = "4_binary_f16"
 
 
 class Database:
-    """Manages SQLite connections, sqlite-vec loading, and write serialization."""
+    """Manages SQLite connections, sqlite-vec bit[] table, and write serialization."""
 
     def __init__(
         self,
@@ -26,6 +26,8 @@ class Database:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.vision_dim = int(vision_dim)
+        if self.vision_dim % 8 != 0:
+            raise ValueError(f"vision_dim must be a multiple of 8 for bit[] storage, got {self.vision_dim}")
         self.vision_model_id = vision_model_id
         self._write_lock = threading.RLock()
         self._local = threading.local()
@@ -60,7 +62,6 @@ class Database:
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
-        """Serialized write transaction across threads."""
         with self._write_lock:
             conn = self.get_conn()
             try:
@@ -122,11 +123,12 @@ class Database:
                 conn = self.get_conn()
 
             conn.executescript(schema_sql)
+            # 1-bit binary vector table: 64 bytes/image for 512-dim (32x smaller than float32!)
             conn.execute(
                 f"""
-                CREATE VIRTUAL TABLE IF NOT EXISTS vec_image USING vec0(
+                CREATE VIRTUAL TABLE IF NOT EXISTS vec_image_bin USING vec0(
                     content_id  INTEGER PRIMARY KEY,
-                    embedding   float[{self.vision_dim}] distance_metric=cosine
+                    embedding   bit[{self.vision_dim}]
                 );
                 """
             )

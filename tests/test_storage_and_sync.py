@@ -26,6 +26,7 @@ def test_shared_contents_path_updates_and_gc(
         new_contents=[
             NewContentPayload(
                 content_hash=content_hash,
+                dhash=123456789,
                 size_bytes=4096,
                 width=800,
                 height=500,
@@ -76,12 +77,12 @@ def test_shared_contents_path_updates_and_gc(
     assert repo.delete_file(fid1) is True
     conn = test_container.db.get_conn()
     assert conn.execute("SELECT COUNT(*) FROM contents").fetchone()[0] == 1
-    assert conn.execute("SELECT COUNT(*) FROM vec_image").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM vec_image_bin").fetchone()[0] == 1
 
-    # Delete file 2 -> last reference gone, content + vector cleanly deleted
+    # Delete file 2 -> last reference gone, content + binary vector cleanly deleted
     assert repo.delete_file(fid2) is True
     assert conn.execute("SELECT COUNT(*) FROM contents").fetchone()[0] == 0
-    assert conn.execute("SELECT COUNT(*) FROM vec_image").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM vec_image_bin").fetchone()[0] == 0
 
 
 def test_legacy_db_auto_backs_up_and_resets(tmp_path: Path) -> None:

@@ -20,11 +20,13 @@ class SearchEngine:
         file_repo: FileRepository,
         search_repo: SearchRepository,
         vision_embedder: VisionEmbedder,
+        candidate_pool: int = 100,
     ) -> None:
         self.platform = platform
         self.file_repo = file_repo
         self.search_repo = search_repo
         self.vision_embedder = vision_embedder
+        self.candidate_pool = candidate_pool
 
     def _passes_filters(self, rec: FileRecord, sq: SearchQuery, norm_prefix: str | None) -> bool:
         if rec.status != "indexed":
@@ -46,7 +48,9 @@ class SearchEngine:
 
         q_vec = self.vision_embedder.embed_query_text(query_text)
         pool_k = max(30, sq.limit * 4)
-        hits = self.search_repo.knn_vision(q_vec, k=pool_k)
+        hits = self.search_repo.knn_vision(
+            q_vec, k=pool_k, candidate_pool=self.candidate_pool
+        )
 
         norm_prefix: str | None = None
         if sq.path_prefix:

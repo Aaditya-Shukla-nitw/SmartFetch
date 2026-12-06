@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 class ImageExtractionResult:
     width: int | None = None
     height: int | None = None
+    dhash: int | None = None
     thumbnail: Image.Image | None = None
     skipped_reason: str | None = None
 
@@ -35,6 +36,7 @@ class FileRecord(BaseModel):
     volume_id: int | None = None
     file_index: int | None = None
     content_hash: str
+    dhash: int | None = None
     width: int | None = None
     height: int | None = None
     status: str = "indexed"
@@ -66,6 +68,7 @@ class IndexStatus(BaseModel):
     queued: int = 0
     processed: int = 0
     deduplicated: int = 0
+    near_duplicates: int = 0
     skipped: int = 0
     moved: int = 0
     deleted: int = 0
