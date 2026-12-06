@@ -565,6 +565,29 @@ def make_app_icon() -> QIcon:
     return QIcon(pix)
 
 
+def make_folder_icon(size: int = 36) -> QIcon:
+    """Crisp Windows 11-style golden folder icon for graphical indexed folder lists."""
+    pix = QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+
+    s = float(size)
+    # Back tab (darker amber)
+    p.setBrush(QColor("#EAB308"))
+    p.drawRoundedRect(QRectF(s * 0.08, s * 0.18, s * 0.40, s * 0.20), 3.0, 3.0)
+    p.drawRoundedRect(QRectF(s * 0.08, s * 0.26, s * 0.84, s * 0.56), 4.0, 4.0)
+    # Front flap (warm golden yellow)
+    p.setBrush(QColor("#FACC15"))
+    p.drawRoundedRect(QRectF(s * 0.08, s * 0.34, s * 0.84, s * 0.48), 4.0, 4.0)
+    # Subtle top highlight on front flap
+    p.setBrush(QColor("#FEF08A"))
+    p.drawRoundedRect(QRectF(s * 0.12, s * 0.36, s * 0.76, s * 0.06), 2.0, 2.0)
+    p.end()
+    return QIcon(pix)
+
+
 def make_glyph_icon(kind: str, color: str = COLOR_TEXT_SECONDARY, size: int = 18) -> QIcon:
     """Draw simple, sharp vector icons for sidebar navigation and Home action cards."""
     pix = QPixmap(size, size)

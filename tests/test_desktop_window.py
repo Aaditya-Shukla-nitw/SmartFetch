@@ -156,6 +156,11 @@ def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
 
         assert fv._photo_list.count() == 1
         assert fv._doc_list.count() == 1
+        assert fv._photo_list.item(0).text() == sample_images_dir["root"].name
+        assert not fv._photo_list.item(0).icon().isNull()
+        assert fv._doc_list.item(0).text() == "sample_docs"
+        assert not fv._doc_list.item(0).icon().isNull()
+        assert str(docs_dir.resolve()).lower() in fv._doc_list.item(0).toolTip().lower()
         assert "3 photos" in fv._photo_count_lbl.text()
         assert "1 doc" in fv._doc_count_lbl.text()
         assert "1 chunks" in fv._doc_count_lbl.text()
@@ -620,4 +625,31 @@ def test_folders_view_pause_buttons_and_cancel_while_paused(
     finally:
         window_container.pipeline.resume()
         window_container.doc_pipeline.resume()
+        win.close()
+
+
+def test_double_clicking_graphical_folder_opens_windows_explorer(
+    qapp, window_container, tmp_path: Path, monkeypatch
+) -> None:
+    """Regression test: double-clicking a graphical folder item opens that folder in File Explorer."""
+    from sfs.desktop.views import folders_view as fv_mod
+
+    docs_dir = tmp_path / "MyInvoices"
+    docs_dir.mkdir()
+    (docs_dir / "bill.txt").write_text("Utility invoice 2026.", encoding="utf-8")
+    window_container.doc_pipeline.index_directory(docs_dir, recursive=True)
+
+    opened_paths: list[str] = []
+    monkeypatch.setattr(fv_mod, "open_folder_in_explorer", lambda p: (opened_paths.append(p), True)[1])
+
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        item = win.folders_view._doc_list.item(0)
+        assert item is not None
+        assert item.text() == "MyInvoices"
+        win.folders_view._on_folder_double_clicked(item)
+        assert len(opened_paths) == 1
+        assert Path(opened_paths[0]).resolve() == docs_dir.resolve()
+    finally:
         win.close()

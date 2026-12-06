@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections import deque
 import logging
 from pathlib import Path
+import subprocess
 from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -25,7 +26,19 @@ from PySide6.QtWidgets import (
 
 from sfs.container import SfsContainer
 from sfs.desktop.drag_drop import FolderDropZone
+from sfs.desktop.theme import make_folder_icon
 from sfs.desktop.workers import make_qt_index_worker, make_qt_reconcile_worker
+
+_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def open_folder_in_explorer(folder_path: str) -> bool:
+    """Open the given folder directly in a separate Windows File Explorer window."""
+    p = Path(folder_path)
+    if not p.is_dir():
+        return False
+    subprocess.Popen(["explorer", str(p)])
+    return True
 
 
 class FoldersView(QWidget):
@@ -146,8 +159,13 @@ class FoldersView(QWidget):
         )
         p_lay.addWidget(self._photo_drop)
 
+        self._folder_icon = make_folder_icon(30)
+
         self._photo_list = QListWidget()
         self._photo_list.setProperty("class", "folderList")
+        self._photo_list.setIconSize(QSize(28, 28))
+        self._photo_list.setSpacing(3)
+        self._photo_list.itemDoubleClicked.connect(self._on_folder_double_clicked)
         p_lay.addWidget(self._photo_list, 1)
 
         p_btns = QHBoxLayout()
@@ -216,6 +234,9 @@ class FoldersView(QWidget):
 
         self._doc_list = QListWidget()
         self._doc_list.setProperty("class", "folderList")
+        self._doc_list.setIconSize(QSize(28, 28))
+        self._doc_list.setSpacing(3)
+        self._doc_list.itemDoubleClicked.connect(self._on_folder_double_clicked)
         d_lay.addWidget(self._doc_list, 1)
 
         d_btns = QHBoxLayout()
@@ -266,6 +287,20 @@ class FoldersView(QWidget):
             self._progress_timer.stop()
             self.busy_changed.emit(False, "Ready")
 
+    def _make_folder_item(self, root_id: int, raw_path: str) -> QListWidgetItem:
+        p = Path(raw_path)
+        display_name = p.name or raw_path
+        item = QListWidgetItem(self._folder_icon, display_name)
+        item.setData(Qt.ItemDataRole.UserRole, root_id)
+        item.setData(_PATH_ROLE, raw_path)
+        item.setToolTip(f"{raw_path}\nDouble-click to open in File Explorer")
+        return item
+
+    def _on_folder_double_clicked(self, item: QListWidgetItem) -> None:
+        folder_path = str(item.data(_PATH_ROLE) or "")
+        if folder_path and not open_folder_in_explorer(folder_path):
+            self.show_error(f"Folder no longer exists on disk: {folder_path}")
+
     def refresh_lists(self) -> None:
         photo_roots = self.container.root_repo.list_roots()
         doc_roots = self.container.doc_root_repo.list_roots()
@@ -273,15 +308,11 @@ class FoldersView(QWidget):
 
         self._photo_list.clear()
         for r in photo_roots:
-            item = QListWidgetItem(r.path)
-            item.setData(Qt.ItemDataRole.UserRole, r.id)
-            self._photo_list.addItem(item)
+            self._photo_list.addItem(self._make_folder_item(r.id, r.path))
 
         self._doc_list.clear()
         for r in doc_roots:
-            item = QListWidgetItem(r.path)
-            item.setData(Qt.ItemDataRole.UserRole, r.id)
-            self._doc_list.addItem(item)
+            self._doc_list.addItem(self._make_folder_item(r.id, r.path))
 
         self._update_count_labels()
 
