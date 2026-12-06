@@ -1,4 +1,4 @@
-"""Windows 11 Acrylic frosted-glass backdrop (dwmapi.dll) and native global hotkey (user32.dll)."""
+"""Windows 11 Acrylic frosted-glass backdrop (SetWindowCompositionAttribute) and global hotkey."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ from ctypes import wintypes
 import sys
 from typing import Callable
 
-# DWM attribute constants (Windows 11 22H2+)
-_DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+# DWM rounded corner constants (Windows 11)
 _DWMWA_WINDOW_CORNER_PREFERENCE = 33
-_DWMWA_SYSTEMBACKDROP_TYPE = 38
-
 _DWMWCP_ROUND = 2
-_DWMSBT_TRANSIENTWINDOW = 3  # Windows 11 Acrylic (frosted glass blur of real desktop behind window)
+
+# SetWindowCompositionAttribute constants (works with frameless Qt WA_TranslucentBackground!)
+_WCA_ACCENT_POLICY = 19
+_ACCENT_ENABLE_BLURBEHIND = 3
+_ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
 
 # Win32 Hotkey constants
 _WM_HOTKEY = 0x0312
@@ -23,37 +24,37 @@ _MOD_NOREPEAT = 0x4000
 _VK_F = 0x46
 
 
-class _MARGINS(ctypes.Structure):
+class _ACCENT_POLICY(ctypes.Structure):
     _fields_ = [
-        ("cxLeftWidth", ctypes.c_int),
-        ("cxRightWidth", ctypes.c_int),
-        ("cyTopHeight", ctypes.c_int),
-        ("cyBottomHeight", ctypes.c_int),
+        ("AccentState", ctypes.c_uint),
+        ("AccentFlags", ctypes.c_uint),
+        ("GradientColor", ctypes.c_uint),  # 0xAABBGGRR
+        ("AnimationId", ctypes.c_uint),
     ]
 
 
-def apply_win11_acrylic(hwnd: int, *, dark_mode: bool = False, rounded: bool = True) -> bool:
-    """Enable native Windows 11 Acrylic frosted glass + rounded corners on a Qt window handle."""
+class _WINDOWCOMPOSITIONATTRIBDATA(ctypes.Structure):
+    _fields_ = [
+        ("Attribute", ctypes.c_int),
+        ("Data", ctypes.POINTER(_ACCENT_POLICY)),
+        ("SizeOfData", ctypes.c_size_t),
+    ]
+
+
+def apply_win11_acrylic(
+    hwnd: int,
+    *,
+    dark_mode: bool = False,
+    rounded: bool = True,
+    tint_aabbggrr: int | None = None,
+) -> bool:
+    """Apply real Windows 11 frosted-glass Acrylic blur + rounded corners to a frameless Qt HWND."""
     if sys.platform != "win32" or not hwnd:
         return False
     try:
-        dwmapi = ctypes.windll.dwmapi
-
-        # Extend DWM glass frame across the entire frameless client area
-        margins = _MARGINS(-1, -1, -1, -1)
-        dwmapi.DwmExtendFrameIntoClientArea(wintypes.HWND(hwnd), ctypes.byref(margins))
-
-        # Light vs. dark Acrylic tint
-        dark_val = ctypes.c_int(1 if dark_mode else 0)
-        dwmapi.DwmSetWindowAttribute(
-            wintypes.HWND(hwnd),
-            ctypes.c_uint(_DWMWA_USE_IMMERSIVE_DARK_MODE),
-            ctypes.byref(dark_val),
-            ctypes.sizeof(dark_val),
-        )
-
-        # Native Windows 11 rounded corners + shadow
+        # 1. Native Windows 11 rounded corners + drop shadow
         if rounded:
+            dwmapi = ctypes.windll.dwmapi
             corner_val = ctypes.c_int(_DWMWCP_ROUND)
             dwmapi.DwmSetWindowAttribute(
                 wintypes.HWND(hwnd),
@@ -62,15 +63,33 @@ def apply_win11_acrylic(hwnd: int, *, dark_mode: bool = False, rounded: bool = T
                 ctypes.sizeof(corner_val),
             )
 
-        # True Acrylic frosted-glass backdrop (blurs desktop & apps behind the window)
-        backdrop_val = ctypes.c_int(_DWMSBT_TRANSIENTWINDOW)
-        res = dwmapi.DwmSetWindowAttribute(
-            wintypes.HWND(hwnd),
-            ctypes.c_uint(_DWMWA_SYSTEMBACKDROP_TYPE),
-            ctypes.byref(backdrop_val),
-            ctypes.sizeof(backdrop_val),
-        )
-        return res == 0
+        # 2. True frosted-glass Acrylic blur behind frameless WA_TranslucentBackground window
+        user32 = ctypes.windll.user32
+        set_wca = user32.SetWindowCompositionAttribute
+        set_wca.argtypes = [wintypes.HWND, ctypes.POINTER(_WINDOWCOMPOSITIONATTRIBDATA)]
+        set_wca.restype = ctypes.c_int
+
+        # Soft milky lavender-white tint (alpha ~0x66 = 40% so blurred desktop shines through clearly)
+        if tint_aabbggrr is None:
+            tint_aabbggrr = 0x66221C2A if dark_mode else 0x66FFF8FA
+
+        accent = _ACCENT_POLICY()
+        accent.AccentState = _ACCENT_ENABLE_ACRYLICBLURBEHIND
+        accent.AccentFlags = 2  # Draw all borders cleanly
+        accent.GradientColor = tint_aabbggrr
+        accent.AnimationId = 0
+
+        data = _WINDOWCOMPOSITIONATTRIBDATA()
+        data.Attribute = _WCA_ACCENT_POLICY
+        data.Data = ctypes.pointer(accent)
+        data.SizeOfData = ctypes.sizeof(accent)
+
+        res = set_wca(wintypes.HWND(hwnd), ctypes.byref(data))
+        if not res:
+            # Fallback to classic BlurBehind if Acrylic is unsupported on older Windows builds
+            accent.AccentState = _ACCENT_ENABLE_BLURBEHIND
+            res = set_wca(wintypes.HWND(hwnd), ctypes.byref(data))
+        return bool(res)
     except Exception:
         return False
 

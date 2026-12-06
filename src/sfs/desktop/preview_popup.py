@@ -44,8 +44,8 @@ def reveal_in_explorer(path: str) -> None:
 
 _PREVIEW_QSS = """
 #PreviewSurface {
-    background-color: rgba(250, 249, 255, 224);
-    border: 1px solid rgba(255, 255, 255, 210);
+    background-color: rgba(248, 247, 255, 145);
+    border: 1.5px solid rgba(255, 255, 255, 200);
     border-radius: 16px;
 }
 QLabel#PreviewTitle {

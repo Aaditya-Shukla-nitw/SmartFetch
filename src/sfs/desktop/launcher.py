@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -30,8 +30,8 @@ from sfs.desktop.workers import (
     IdleModelManager,
     SearchBundle,
     SearchMode,
-    make_qt_search_worker,
-    render_image_preview_png,
+    make_qt_search_thread,
+    make_qt_thumb_thread,
 )
 from sfs.docs.types import DocSearchResult
 
@@ -43,8 +43,8 @@ QWidget {
     font-family: "Segoe UI", sans-serif;
 }
 #GlassCard {
-    background-color: rgba(250, 249, 255, 214);
-    border: 1.5px solid rgba(255, 255, 255, 225);
+    background-color: rgba(248, 247, 255, 130);
+    border: 1.5px solid rgba(255, 255, 255, 195);
     border-radius: 20px;
 }
 QLineEdit#SearchInput {
@@ -122,12 +122,12 @@ QWidget#ScrollInner {
     background: transparent;
 }
 QFrame.resultRow {
-    background-color: rgba(255, 255, 255, 175);
-    border: 1px solid rgba(232, 228, 248, 190);
+    background-color: rgba(255, 255, 255, 145);
+    border: 1px solid rgba(255, 255, 255, 185);
     border-radius: 12px;
 }
 QFrame.resultRow:hover {
-    background-color: rgba(242, 239, 255, 230);
+    background-color: rgba(242, 239, 255, 205);
     border-color: #C7BCFF;
 }
 QLabel.rowTitle {
@@ -219,11 +219,11 @@ class QuickLauncherWindow(QWidget):
         )
         self.container = container
         self.idle_mgr = idle_mgr
-        self._pool = QThreadPool.globalInstance()
         self._mode: SearchMode = "all"
         self._seq_id: int = 0
         self._expanded: bool = False
         self._thumb_cache: dict[str, QPixmap] = {}
+        self._thumb_labels: dict[str, list[QLabel]] = {}
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet(_LAUNCHER_QSS)
@@ -233,11 +233,26 @@ class QuickLauncherWindow(QWidget):
 
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
-        self._debounce.setInterval(150)
+        self._debounce.setInterval(250)
         self._debounce.timeout.connect(self._dispatch_search)
+
+        # Persistent worker threads (never GC'd, reuse SQLite conn, zero UI freeze)
+        self._search_thread = make_qt_search_thread(container)
+        self._search_thread.finished_search.connect(self._on_search_finished)
+        self._search_thread.failed_search.connect(lambda err: self._meta_lbl.setText(f"Error: {err}"))
+        self._search_thread.start()
+
+        self._thumb_thread = make_qt_thumb_thread()
+        self._thumb_thread.thumb_ready.connect(self._on_thumb_ready)
+        self._thumb_thread.start()
 
         self._build_ui()
         self._center_upper_screen()
+
+    def shutdown(self) -> None:
+        self._debounce.stop()
+        self._search_thread.stop()
+        self._thumb_thread.stop()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -481,10 +496,7 @@ class QuickLauncherWindow(QWidget):
         seq = self._seq_id
         self._meta_lbl.setText("Searching...")
         limit = 6 if self._mode == "all" else 12
-        worker = make_qt_search_worker(self.container, q, self._mode, seq_id=seq, limit=limit)
-        worker.signals.finished.connect(self._on_search_finished)
-        worker.signals.failed.connect(lambda err: self._meta_lbl.setText(f"Error: {err}"))
-        self._pool.start(worker)
+        self._search_thread.submit(q, self._mode, seq, limit)
 
     @staticmethod
     def _clear_layout(lay: QVBoxLayout) -> None:
@@ -497,6 +509,7 @@ class QuickLauncherWindow(QWidget):
     def _on_search_finished(self, bundle: SearchBundle) -> None:
         if bundle.seq_id != self._seq_id:
             return
+        self._thumb_labels.clear()
         self._clear_layout(self._doc_list_lay)
         self._clear_layout(self._img_list_lay)
 
@@ -526,10 +539,15 @@ class QuickLauncherWindow(QWidget):
                 empty.setObjectName("MetaInfo")
                 self._img_list_lay.insertWidget(0, empty)
             else:
+                uncached_paths: list[str] = []
                 for hit in bundle.image_results:
+                    if hit.path not in self._thumb_cache:
+                        uncached_paths.append(hit.path)
                     self._img_list_lay.insertWidget(
                         self._img_list_lay.count() - 1, self._make_image_row(hit)
                     )
+                if uncached_paths:
+                    self._thumb_thread.request_many(uncached_paths)
 
         total = len(bundle.doc_results) + len(bundle.image_results)
         self._meta_lbl.setText(f"{total} matches in {bundle.elapsed_ms:.0f} ms")
@@ -598,26 +616,27 @@ class QuickLauncherWindow(QWidget):
         lay.addWidget(btn_copy)
         return row
 
-    def _get_thumb(self, path: str) -> QPixmap:
-        cached = self._thumb_cache.get(path)
-        if cached is not None:
-            return cached
+    def _get_placeholder_thumb(self) -> QPixmap:
         pix = QPixmap(42, 42)
-        pix.fill(QColor("#ECE9F8"))
-        try:
-            raw = render_image_preview_png(path, max_size=(96, 96))
-            p = QPixmap()
-            if p.loadFromData(raw, "PNG"):
-                pix = p.scaled(
-                    42,
-                    42,
-                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-        except Exception:
-            pass
-        self._thumb_cache[path] = pix
+        pix.fill(QColor("#EAE6FA"))
         return pix
+
+    def _on_thumb_ready(self, path: str, raw_png: bytes) -> None:
+        p = QPixmap()
+        if not p.loadFromData(raw_png, "PNG"):
+            return
+        scaled = p.scaled(
+            42,
+            42,
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self._thumb_cache[path] = scaled
+        for lbl in self._thumb_labels.get(path, []):
+            try:
+                lbl.setPixmap(scaled)
+            except RuntimeError:
+                pass
 
     def _make_image_row(self, hit: SearchResult) -> QFrame:
         row = QFrame()
@@ -628,7 +647,10 @@ class QuickLauncherWindow(QWidget):
 
         thumb = QLabel()
         thumb.setFixedSize(42, 42)
-        thumb.setPixmap(self._get_thumb(hit.path))
+        cached = self._thumb_cache.get(hit.path)
+        thumb.setPixmap(cached if cached is not None else self._get_placeholder_thumb())
+        if cached is None:
+            self._thumb_labels.setdefault(hit.path, []).append(thumb)
         lay.addWidget(thumb)
 
         info = QVBoxLayout()
