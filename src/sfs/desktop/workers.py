@@ -271,7 +271,8 @@ def make_qt_index_worker(container: SfsContainer, folder: str, kind: Literal["ph
 
 
 def make_qt_reconcile_worker(container: SfsContainer):
-    """Create a QRunnable that reconciles both Photo and Document roots in the background."""
+    """Create a QRunnable that reconciles Photo and Document roots in parallel threads."""
+    from concurrent.futures import ThreadPoolExecutor
     from PySide6.QtCore import QObject, QRunnable, Signal
 
     class _Signals(QObject):
@@ -285,8 +286,11 @@ def make_qt_reconcile_worker(container: SfsContainer):
 
         def run(self) -> None:
             try:
-                photo_sum = container.reconciler.reconcile_all_roots()
-                doc_sum = container.doc_pipeline.reconcile_all_roots()
+                with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sfs-reconcile") as pool:
+                    fut_photos = pool.submit(container.reconciler.reconcile_all_roots)
+                    fut_docs = pool.submit(container.doc_pipeline.reconcile_all_roots)
+                    photo_sum = fut_photos.result()
+                    doc_sum = fut_docs.result()
                 self.signals.finished.emit({"photos": photo_sum, "docs": doc_sum})
             except Exception as exc:
                 self.signals.failed.emit(str(exc))

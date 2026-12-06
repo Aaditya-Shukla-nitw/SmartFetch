@@ -149,7 +149,7 @@ def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
 def test_folders_view_live_progress_poll_updates_counts_and_banner(
     qapp, window_container, tmp_path: Path
 ) -> None:
-    """Regression test: _poll_live_progress updates doc/chunk counts, banner, and sidebar meter live."""
+    """Regression test: _poll_live_progress updates per-panel doc/chunk progress bars and sidebar meter live."""
     docs_dir = tmp_path / "live_docs"
     docs_dir.mkdir()
     (docs_dir / "notes.txt").write_text("Quarterly budget and invoice summary for 2026.", encoding="utf-8")
@@ -158,22 +158,115 @@ def test_folders_view_live_progress_poll_updates_counts_and_banner(
     win = SmartVaultWindow(window_container)
     try:
         fv = win.folders_view
-        fv._active_kind = "docs"
-        # Simulate in-progress indexing metrics
         with window_container.doc_pipeline._lock:
             window_container.doc_pipeline._indexing = True
             window_container.doc_pipeline._processed = 1
             window_container.doc_pipeline._total_to_index = 4
+            window_container.doc_pipeline._current_file = str(docs_dir / "notes.txt")
 
         fv._poll_live_progress()
 
         assert "1/4" in fv._doc_count_lbl.text()
         assert "1 chunks" in fv._doc_count_lbl.text()
-        assert "1 / 4" in fv._banner_text.text()
+        assert "notes.txt" in fv._doc_prog_lbl.text()
+        assert fv._doc_prog_bar.maximum() == 4
+        assert fv._doc_prog_bar.value() == 1
         assert "1 docs" in win._meter_counts.text()
     finally:
         with window_container.doc_pipeline._lock:
             window_container.doc_pipeline._indexing = False
+            window_container.doc_pipeline._current_file = None
+        win.close()
+
+
+def test_photo_and_doc_indexing_run_in_parallel_independently(
+    qapp, window_container, tmp_path: Path, monkeypatch
+) -> None:
+    """Regression test: Photo indexing and Document indexing must execute simultaneously on separate threads."""
+    import threading
+    import time
+
+    photo_dir = tmp_path / "p_dir"
+    doc_dir = tmp_path / "d_dir"
+    photo_dir.mkdir()
+    doc_dir.mkdir()
+
+    # A 2-party barrier will ONLY succeed if both workers run concurrently at the exact same time!
+    barrier = threading.Barrier(2, timeout=5.0)
+    thread_ids: dict[str, int] = {}
+
+    def _fake_photo_index(folder, recursive=True):
+        thread_ids["photos"] = threading.get_ident()
+        barrier.wait()
+        return {"indexed": 2, "skipped": 0}
+
+    def _fake_doc_index(folder, recursive=True):
+        thread_ids["docs"] = threading.get_ident()
+        barrier.wait()
+        return {"indexed": 3, "skipped": 0, "failed": 0}
+
+    monkeypatch.setattr(window_container.pipeline, "index_directory", _fake_photo_index)
+    monkeypatch.setattr(window_container.doc_pipeline, "index_directory", _fake_doc_index)
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        fv.enqueue_folders([str(doc_dir)], "docs")
+        fv.enqueue_folders([str(photo_dir)], "photos")
+
+        # Both independent workers must be active at the same time
+        assert fv._doc_worker is not None
+        assert fv._photo_worker is not None
+
+        deadline = time.monotonic() + 6.0
+        while (fv._doc_worker is not None or fv._photo_worker is not None) and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert fv._doc_worker is None
+        assert fv._photo_worker is None
+        assert "photos" in thread_ids and "docs" in thread_ids
+        assert thread_ids["photos"] != thread_ids["docs"]
+    finally:
+        win.close()
+
+
+def test_reconcile_worker_runs_photo_and_doc_reconcile_in_parallel(
+    qapp, window_container, monkeypatch
+) -> None:
+    """Regression test: Re-sync All Folders runs Photo and Document reconciliation concurrently."""
+    import threading
+    import time
+
+    barrier = threading.Barrier(2, timeout=5.0)
+    tids: dict[str, int] = {}
+
+    def _rec_photos():
+        tids["photos"] = threading.get_ident()
+        barrier.wait()
+        return {"reconciled": 0}
+
+    def _rec_docs():
+        tids["docs"] = threading.get_ident()
+        barrier.wait()
+        return {"reconciled": 0}
+
+    monkeypatch.setattr(window_container.reconciler, "reconcile_all_roots", _rec_photos)
+    monkeypatch.setattr(window_container.doc_pipeline, "reconcile_all_roots", _rec_docs)
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        fv.reconcile_all()
+        deadline = time.monotonic() + 6.0
+        while fv._reconcile_worker is not None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert fv._reconcile_worker is None
+        assert "photos" in tids and "docs" in tids
+        assert tids["photos"] != tids["docs"]
+    finally:
         win.close()
 
 

@@ -39,25 +39,48 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
     bridge.reconciled.connect(lambda: (window.refresh_counts(), window.folders_view.refresh_lists()))
 
     def _startup_bg() -> None:
-        preload_fn = getattr(container.vision_embedder, "preload_search_model", None)
-        if callable(preload_fn):
-            try:
-                preload_fn()
-            except Exception:
-                pass
-        ensure_doc_fn = getattr(container.text_embedder, "_ensure_loaded", None)
-        if callable(ensure_doc_fn):
-            try:
-                ensure_doc_fn()
-            except Exception:
-                pass
+        from concurrent.futures import ThreadPoolExecutor
+
+        def _warm_vision() -> None:
+            preload_fn = getattr(container.vision_embedder, "preload_search_model", None)
+            if callable(preload_fn):
+                try:
+                    preload_fn()
+                except Exception:
+                    pass
+
+        def _warm_doc() -> None:
+            ensure_doc_fn = getattr(container.text_embedder, "_ensure_loaded", None)
+            if callable(ensure_doc_fn):
+                try:
+                    ensure_doc_fn()
+                except Exception:
+                    pass
+
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sfs-warmup") as pool:
+            f1 = pool.submit(_warm_vision)
+            f2 = pool.submit(_warm_doc)
+            f1.result()
+            f2.result()
         bridge.ready.emit()
 
-        try:
-            container.reconciler.reconcile_all_roots()
-            container.doc_pipeline.reconcile_all_roots()
-        except Exception:
-            pass
+        def _rec_photos() -> None:
+            try:
+                container.reconciler.reconcile_all_roots()
+            except Exception:
+                pass
+
+        def _rec_docs() -> None:
+            try:
+                container.doc_pipeline.reconcile_all_roots()
+            except Exception:
+                pass
+
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sfs-startup-rec") as pool:
+            r1 = pool.submit(_rec_photos)
+            r2 = pool.submit(_rec_docs)
+            r1.result()
+            r2.result()
         bridge.reconciled.emit()
 
     threading.Thread(target=_startup_bg, name="sfs-window-startup", daemon=True).start()

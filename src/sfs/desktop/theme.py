@@ -300,6 +300,22 @@ QLabel#InfoBannerText {{
     font-size: 12.5px;
     font-weight: 600;
 }}
+QLabel.panelProgressText {{
+    color: {COLOR_ACCENT};
+    font-size: 11.5px;
+    font-weight: 600;
+}}
+QProgressBar.panelProgressBar {{
+    background-color: {COLOR_ACCENT_SOFT};
+    border: none;
+    border-radius: 3px;
+    max-height: 6px;
+    min-height: 6px;
+}}
+QProgressBar.panelProgressBar::chunk {{
+    background-color: {COLOR_ACCENT};
+    border-radius: 3px;
+}}
 QScrollArea {{
     background: transparent;
     border: none;
