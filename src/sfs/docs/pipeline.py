@@ -51,6 +51,17 @@ class DocIndexingPipeline:
         self._current_file: str | None = None
         self._processed = 0
         self._total_to_index = 0
+        self._cancelled_roots: set[int] = set()
+
+    def cancel_root(self, root_id: int) -> None:
+        with self._lock:
+            self._cancelled_roots.add(int(root_id))
+
+    def is_root_cancelled(self, root_id: int | None) -> bool:
+        if root_id is None:
+            return False
+        with self._lock:
+            return int(root_id) in self._cancelled_roots
 
     @property
     def all_supported_exts(self) -> set[str]:
@@ -101,6 +112,7 @@ class DocIndexingPipeline:
         }
 
         with self._lock:
+            self._cancelled_roots.discard(root_rec.id)
             self._indexing = True
             self._processed = 0
             self._total_to_index = len(files)
@@ -108,10 +120,16 @@ class DocIndexingPipeline:
 
         try:
             for idx, fpath in enumerate(files, start=1):
+                if self.is_root_cancelled(root_rec.id):
+                    summary["cancelled"] = 1
+                    break
                 self._current_file = fpath.name
                 outcome = "skipped"
                 try:
                     outcome = self._index_one(fpath, root_id=root_rec.id, force=force)
+                    if outcome == "cancelled":
+                        summary["cancelled"] = 1
+                        break
                     summary[outcome] = summary.get(outcome, 0) + 1
                 except Exception:
                     outcome = "failed"
@@ -124,6 +142,10 @@ class DocIndexingPipeline:
             self._indexing = False
             self._current_file = None
             self._total_to_index = 0
+            if self.is_root_cancelled(root_rec.id):
+                # Clean up any chunks committed right as the folder was deleted
+                self.doc_repo.delete_files_for_root(root_rec.id)
+                self.doc_repo.gc_all_orphan_contents()
             if self.settings.low_memory_mode:
                 self.text_embedder.unload()
 
@@ -175,7 +197,13 @@ class DocIndexingPipeline:
         if not chunks:
             return "empty"
 
+        if self.is_root_cancelled(root_id):
+            return "cancelled"
+
         embeddings = self.text_embedder.embed_documents([c.embed_text for c in chunks])
+        if self.is_root_cancelled(root_id):
+            return "cancelled"
+
         content_id = self.doc_repo.insert_content_and_chunks(
             content_hash=content_hash,
             doc_type=extracted.doc_type,
@@ -186,6 +214,9 @@ class DocIndexingPipeline:
             chunks=chunks,
             embeddings=embeddings,
         )
+        if self.is_root_cancelled(root_id):
+            self.doc_repo.gc_all_orphan_contents()
+            return "cancelled"
         self.doc_repo.upsert_file(
             root_id=root_id,
             content_id=content_id,
@@ -214,9 +245,12 @@ class DocIndexingPipeline:
         )
 
     def remove_root(self, root_id: int) -> bool:
-        """Remove a document root and garbage-collect all files/chunks belonging to it."""
+        """Cancel any active indexing for root_id and remove all files/chunks belonging to it."""
+        self.cancel_root(root_id)
         self.doc_repo.delete_files_for_root(root_id)
-        return self.doc_root_repo.remove_root(root_id)
+        removed = self.doc_root_repo.remove_root(root_id)
+        self.doc_repo.gc_all_orphan_contents()
+        return removed
 
     def reconcile_all_roots(self) -> dict[str, int]:
         """Sync offline moves, renames, edits, and deletions across all document roots."""

@@ -67,8 +67,19 @@ class IndexingPipeline:
 
         self._queue: queue.Queue[tuple[str, int | None, bool] | None] = queue.Queue()
         self._pending_paths: set[str] = set()
+        self._cancelled_roots: set[int] = set()
         self._worker_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+
+    def cancel_root(self, root_id: int) -> None:
+        with self._stats_lock:
+            self._cancelled_roots.add(int(root_id))
+
+    def is_root_cancelled(self, root_id: int | None) -> bool:
+        if root_id is None:
+            return False
+        with self._stats_lock:
+            return int(root_id) in self._cancelled_roots
 
     def is_supported_file(self, path: Path) -> bool:
         return path.suffix.lower() in self.settings.supported_image_exts
@@ -203,6 +214,9 @@ class IndexingPipeline:
 
         try:
             for start in range(0, total, eff_batch):
+                if self.is_root_cancelled(root_id):
+                    counts["cancelled"] = 1
+                    break
                 slice_paths = paths[start : start + eff_batch]
                 batch_results = self._process_batch(
                     slice_paths,
@@ -210,6 +224,9 @@ class IndexingPipeline:
                     force=force,
                     known_dhashes=known_dhashes,
                 )
+                if self.is_root_cancelled(root_id):
+                    counts["cancelled"] = 1
+                    break
                 for fpath, outcome in batch_results:
                     completed += 1
                     if outcome == "deduplicated":
@@ -446,7 +463,8 @@ class IndexingPipeline:
             outcomes.append((prep.canon_path, "deduplicated" if is_intra_exact else "indexed"))
 
         if new_contents or file_links:
-            self.file_repo.commit_batch(new_contents, file_links)
+            if not self.is_root_cancelled(root_id):
+                self.file_repo.commit_batch(new_contents, file_links)
             # Refresh known_dhashes with newly committed contents for subsequent batches
             if max_hamming >= 0 and new_contents:
                 for item in new_contents:
@@ -478,6 +496,8 @@ class IndexingPipeline:
     ) -> dict[str, int]:
         canon_root = self.platform.normalize_path(folder)
         root_rec = self.root_repo.add_root(canon_root, recursive=recursive)
+        with self._stats_lock:
+            self._cancelled_roots.discard(root_rec.id)
         files = self.discover_files(canon_root, recursive=recursive)
         return self.index_paths(
             files,

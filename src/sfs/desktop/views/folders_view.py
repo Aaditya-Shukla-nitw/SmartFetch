@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from collections import deque
+import logging
 from pathlib import Path
 from typing import Literal
+
+logger = logging.getLogger(__name__)
 
 from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -215,9 +218,18 @@ class FoldersView(QWidget):
 
         self.refresh_lists()
 
-    def _show_banner(self, text: str) -> None:
+    def _show_banner(self, text: str, *, is_error: bool = False) -> None:
         self._banner_text.setText(text)
+        self._banner.setProperty("error", is_error)
+        self._banner_text.setProperty("error", is_error)
+        self._banner.style().unpolish(self._banner)
+        self._banner.style().polish(self._banner)
+        self._banner_text.style().unpolish(self._banner_text)
+        self._banner_text.style().polish(self._banner_text)
         self._banner.setVisible(bool(text))
+
+    def show_error(self, text: str) -> None:
+        self._show_banner(text, is_error=True)
 
     def _emit_busy_state(self) -> None:
         parts: list[str] = []
@@ -379,7 +391,8 @@ class FoldersView(QWidget):
 
     def _on_photo_failed(self, err: str) -> None:
         self._photo_worker = None
-        self._show_banner(f"Photo indexing failed: {err}")
+        logger.error("Photo indexing failed: %s", err)
+        self.show_error(f"Photo indexing failed: {err}")
         self._start_next_photo()
 
     def _on_doc_done(self, _kind: str, summary: dict) -> None:
@@ -387,16 +400,22 @@ class FoldersView(QWidget):
         indexed = summary.get("indexed", 0)
         skipped = summary.get("skipped", 0)
         failed = summary.get("failed", 0)
-        self._show_banner(
-            f"Document & OCR indexing complete — {indexed} indexed, {skipped} unchanged, {failed} failed."
-        )
+        if failed > 0:
+            self.show_error(
+                f"Document & OCR indexing finished with {failed} failed file(s) ({indexed} indexed, {skipped} unchanged)."
+            )
+        else:
+            self._show_banner(
+                f"Document & OCR indexing complete — {indexed} indexed, {skipped} unchanged."
+            )
         self.refresh_lists()
         self.counts_changed.emit()
         self._start_next_doc()
 
     def _on_doc_failed(self, err: str) -> None:
         self._doc_worker = None
-        self._show_banner(f"Document indexing failed: {err}")
+        logger.error("Document indexing failed: %s", err)
+        self.show_error(f"Document indexing failed: {err}")
         self._start_next_doc()
 
     def _remove_photo_root(self) -> None:
@@ -404,11 +423,12 @@ class FoldersView(QWidget):
         if item is None:
             return
         root_id = int(item.data(Qt.ItemDataRole.UserRole))
+        self.container.pipeline.cancel_root(root_id)
         self.container.root_repo.remove_root(root_id, purge_files=True)
         self.container.monitor.sync_roots()
         self.refresh_lists()
         self.counts_changed.emit()
-        self._show_banner("Removed photo folder and cleaned up its index entries.")
+        self._show_banner("Removed photo folder and stopped any active indexing for it.")
 
     def _remove_doc_root(self) -> None:
         item = self._doc_list.currentItem()
@@ -443,5 +463,6 @@ class FoldersView(QWidget):
     def _on_reconcile_failed(self, err: str) -> None:
         self._reconcile_worker = None
         self._btn_resync.setEnabled(True)
-        self._show_banner(f"Re-sync failed: {err}")
+        logger.error("Re-sync failed: %s", err)
+        self.show_error(f"Re-sync failed: {err}")
         self._emit_busy_state()

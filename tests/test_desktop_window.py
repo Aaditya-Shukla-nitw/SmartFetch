@@ -99,8 +99,7 @@ def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -
         assert win._status_pill.property("state") == "ready"
 
         win.refresh_counts()
-        assert "photos" in win._meter_counts.text()
-        assert "docs" in win._meter_counts.text()
+        assert win._meter_counts.text() == "0 photos • 0 docs"
     finally:
         win.close()
 
@@ -294,8 +293,9 @@ def test_background_worker_survives_deleted_root_without_foreign_key_crash(
 
 
 def test_sigint_handler_closes_window_and_triggers_quit(qapp, window_container) -> None:
-    """Regression test: Ctrl+C (SIGINT) closes SmartVaultWindow and triggers app quit on the Qt main thread."""
+    """Regression test: Ctrl+C (SIGINT & Win32 CTRL_C_EVENT) closes SmartVaultWindow and triggers quit."""
     import signal
+    import sys
     import time
     from sfs.desktop.app import install_sigint_quit
 
@@ -309,10 +309,16 @@ def test_sigint_handler_closes_window_and_triggers_quit(qapp, window_container) 
         win,
         interval_ms=20,
         on_quit=lambda: quit_called.__setitem__("value", True),
+        enable_win32_console_handler=True,
     )
     try:
-        # Simulate Ctrl+C arriving from Windows terminal
-        handler(signal.SIGINT, None)
+        if sys.platform == "win32":
+            win32_cb = getattr(timer, "_win32_ctrl_handler", None)
+            assert win32_cb is not None
+            # Simulate native Windows CTRL_C_EVENT (0) from PowerShell/CMD
+            assert bool(win32_cb(0)) is True
+        else:
+            handler(signal.SIGINT, None)
         assert interrupted["flag"] is True
 
         deadline = time.monotonic() + 2.0
@@ -326,3 +332,125 @@ def test_sigint_handler_closes_window_and_triggers_quit(qapp, window_container) 
         timer.stop()
         signal.signal(signal.SIGINT, prev_handler)
         win.close()
+
+
+def test_real_concurrent_photo_and_doc_indexing_writes_sqlite_cleanly(
+    qapp, window_container, sample_images_dir, tmp_path: Path
+) -> None:
+    """Real end-to-end concurrency test: Photo and Doc pipelines write to SQLite simultaneously with zero mocks."""
+    import time
+
+    docs_dir = tmp_path / "real_docs"
+    docs_dir.mkdir()
+    (docs_dir / "invoice_1.txt").write_text("Monthly electricity invoice account 44551 total Rs 1200.", encoding="utf-8")
+    (docs_dir / "invoice_2.md").write_text("# Rent Receipt\nPaid Rs 15000 for October 2026.", encoding="utf-8")
+
+    window_container.monitor.start()
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        fv.enqueue_folders([str(docs_dir)], "docs")
+        fv.enqueue_folders([str(sample_images_dir["root"])], "photos")
+
+        deadline = time.monotonic() + 10.0
+        while (fv._doc_worker is not None or fv._photo_worker is not None) and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert fv._doc_worker is None
+        assert fv._photo_worker is None
+        assert fv._banner.property("error") is not True
+        assert fv._photo_list.count() == 1
+        assert fv._doc_list.count() == 1
+        assert win._meter_counts.text() == "3 photos • 2 docs"
+        assert "3 photos" in fv._photo_count_lbl.text()
+        assert "2 docs • 2 chunks" in fv._doc_count_lbl.text()
+    finally:
+        win.close()
+        window_container.monitor.stop()
+
+
+def test_error_reporting_surfaces_red_status_pill_and_error_banner(
+    qapp, window_container, monkeypatch
+) -> None:
+    """Regression test: engine & worker failures must surface honestly in red instead of faking Ready."""
+    import time
+
+    win = SmartVaultWindow(window_container)
+    try:
+        # 1. Startup/engine error turns pill red with tooltip + red banner
+        win.set_engine_error("Model startup error — Vision model: missing weights")
+        assert win._status_pill.text() == "Error"
+        assert win._status_pill.property("state") == "error"
+        assert "missing weights" in win._status_pill.toolTip()
+        assert win.folders_view._banner.property("error") is True
+        assert "missing weights" in win.folders_view._banner_text.text()
+
+        # 2. Failing background indexing worker surfaces red error banner
+        def _boom(_folder, recursive=True):
+            raise RuntimeError("disk permission denied")
+
+        monkeypatch.setattr(window_container.doc_pipeline, "index_directory", _boom)
+        win.folders_view.enqueue_folders(["C:/nonexistent_dir"], "docs")
+        deadline = time.monotonic() + 5.0
+        while win.folders_view._doc_worker is not None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert win.folders_view._banner.property("error") is True
+        assert "disk permission denied" in win.folders_view._banner_text.text()
+    finally:
+        win.close()
+
+
+def test_removing_doc_folder_mid_indexing_cancels_loop_and_leaves_zero_orphan_chunks(
+    window_container, tmp_path: Path
+) -> None:
+    """Regression test: removing a document folder while indexing stops the loop and leaves 0 orphan chunks."""
+    docs_dir = tmp_path / "cancel_docs"
+    docs_dir.mkdir()
+    for i in range(8):
+        (docs_dir / f"doc_{i:02d}.txt").write_text(
+            f"Document number {i} containing unique financial invoice content #{i * 100}.",
+            encoding="utf-8",
+        )
+
+    processed_calls: list[int] = []
+
+    def _on_progress(idx: int, total: int, fpath: Path, outcome: str) -> None:
+        processed_calls.append(idx)
+        if idx == 1:
+            roots = window_container.doc_root_repo.list_roots()
+            assert len(roots) == 1
+            window_container.doc_pipeline.remove_root(roots[0].id)
+
+    summary = window_container.doc_pipeline.index_directory(docs_dir, recursive=True, on_progress=_on_progress)
+    assert summary.get("cancelled") == 1
+    assert len(processed_calls) == 1  # Stopped right after file 1, did not process remaining 7
+    assert window_container.doc_repo.count_files() == 0
+    assert window_container.doc_repo.count_chunks() == 0
+
+
+def test_removing_photo_folder_mid_indexing_cancels_remaining_batches(
+    window_container, sample_images_dir
+) -> None:
+    """Regression test: cancelling a photo root mid-indexing stops remaining batches and leaves 0 files."""
+    processed_calls: list[int] = []
+
+    def _on_progress(completed: int, total: int, fpath: Path, outcome: str) -> None:
+        processed_calls.append(completed)
+        if completed == 1:
+            roots = window_container.root_repo.list_roots()
+            assert len(roots) == 1
+            window_container.pipeline.cancel_root(roots[0].id)
+            window_container.root_repo.remove_root(roots[0].id, purge_files=True)
+
+    summary = window_container.pipeline.index_directory(
+        sample_images_dir["root"],
+        recursive=True,
+        batch_size=1,
+        on_progress=_on_progress,
+    )
+    assert summary.get("cancelled") == 1
+    assert len(processed_calls) == 1
+    assert window_container.pipeline.get_status().total_indexed_files == 0
