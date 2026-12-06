@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NextGenFS — Semantic Image Search</title>
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell">
@@ -263,11 +263,26 @@
 
             <div class="preview-content hidden" id="docReaderContent">
               <div class="preview-header">
-                <span class="badge-top" id="docReaderBadge">PDF</span>
-                <span class="preview-score" id="docReaderPages"></span>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  <span class="badge-top" id="docReaderBadge">PDF</span>
+                  <span class="preview-score" id="docReaderPages"></span>
+                </div>
+                <div class="doc-view-toggle hidden" id="docViewToggle">
+                  <button type="button" class="toggle-btn active" id="btnDocModePreview">Preview</button>
+                  <button type="button" class="toggle-btn" id="btnDocModeText">Text</button>
+                </div>
               </div>
 
-              <div class="doc-reader-box">
+              <div class="doc-preview-stage hidden" id="docPreviewStage">
+                <img id="docPreviewImg" alt="Document page preview" />
+                <div class="doc-pager hidden" id="docPager">
+                  <button type="button" class="btn-secondary" id="btnDocPrevPage">◀ Prev</button>
+                  <span id="docPagerLabel">Page 1 / 1</span>
+                  <button type="button" class="btn-secondary" id="btnDocNextPage">Next ▶</button>
+                </div>
+              </div>
+
+              <div class="doc-reader-box" id="docReaderBox">
                 <pre class="doc-reader-text" id="docReaderText"></pre>
               </div>
 
@@ -292,6 +307,6 @@
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="/static/app.js?v=6"></script>
+  <script type="module" src="/static/app.js?v=7"></script>
 </body>
 </html>

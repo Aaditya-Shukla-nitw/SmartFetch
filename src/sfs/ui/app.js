@@ -64,6 +64,16 @@ const el = {
   docReaderContent: document.getElementById("docReaderContent"),
   docReaderBadge: document.getElementById("docReaderBadge"),
   docReaderPages: document.getElementById("docReaderPages"),
+  docViewToggle: document.getElementById("docViewToggle"),
+  btnDocModePreview: document.getElementById("btnDocModePreview"),
+  btnDocModeText: document.getElementById("btnDocModeText"),
+  docPreviewStage: document.getElementById("docPreviewStage"),
+  docPreviewImg: document.getElementById("docPreviewImg"),
+  docPager: document.getElementById("docPager"),
+  btnDocPrevPage: document.getElementById("btnDocPrevPage"),
+  btnDocNextPage: document.getElementById("btnDocNextPage"),
+  docPagerLabel: document.getElementById("docPagerLabel"),
+  docReaderBox: document.getElementById("docReaderBox"),
   docReaderText: document.getElementById("docReaderText"),
   docReaderFilename: document.getElementById("docReaderFilename"),
   docReaderPath: document.getElementById("docReaderPath"),
@@ -533,6 +543,9 @@ const docState = {
   selectedIndex: -1,
   pollTimer: null,
   totalDocs: 0,
+  currentPage: 1,
+  pageCount: 1,
+  viewMode: "preview", // "preview" | "text"
 };
 
 function updateSidebarMeta() {
@@ -689,6 +702,35 @@ function renderDocResults() {
   }
 }
 
+function applyDocViewMode(hit) {
+  const supportsVisual = hit.doc_type === "pdf" || hit.doc_type === "image_ocr";
+  el.docViewToggle.classList.toggle("hidden", !supportsVisual);
+
+  const showPreview = supportsVisual && docState.viewMode === "preview";
+  el.docPreviewStage.classList.toggle("hidden", !showPreview);
+  el.docReaderBox.classList.toggle("hidden", showPreview);
+
+  el.btnDocModePreview.classList.toggle("active", showPreview);
+  el.btnDocModeText.classList.toggle("active", !showPreview);
+
+  if (showPreview) {
+    loadDocPageImage(hit);
+  }
+}
+
+function loadDocPageImage(hit) {
+  const page = Math.max(1, Math.min(docState.currentPage, docState.pageCount));
+  docState.currentPage = page;
+  el.docPreviewImg.src = `/api/docs/${hit.file_id}/preview?page=${page}`;
+  const multiPage = hit.doc_type === "pdf" && docState.pageCount > 1;
+  el.docPager.classList.toggle("hidden", !multiPage);
+  if (multiPage) {
+    el.docPagerLabel.textContent = `Page ${page} / ${docState.pageCount}`;
+    el.btnDocPrevPage.disabled = page <= 1;
+    el.btnDocNextPage.disabled = page >= docState.pageCount;
+  }
+}
+
 async function selectDocResult(idx) {
   docState.selectedIndex = idx;
   const hit = docState.results[idx];
@@ -698,14 +740,20 @@ async function selectDocResult(idx) {
     node.classList.toggle("selected", i === idx);
   });
 
+  docState.currentPage = hit.page_num || 1;
+  docState.pageCount = hit.page_count || 1;
+  docState.viewMode = (hit.doc_type === "pdf" || hit.doc_type === "image_ocr") ? "preview" : "text";
+
   el.docReaderPlaceholder.classList.add("hidden");
   el.docReaderContent.classList.remove("hidden");
-  el.docReaderBadge.textContent = hit.doc_type.toUpperCase();
+  el.docReaderBadge.textContent = hit.doc_type.replace("_", " ").toUpperCase();
   el.docReaderPages.textContent = `Match on Page ${hit.page_num} of ${hit.page_count}${hit.ocr_pages ? ` (${hit.ocr_pages} OCR)` : ""}`;
   el.docReaderFilename.textContent = hit.filename;
   el.docReaderPath.textContent = hit.path;
   el.docReaderMeta.textContent = `${formatBytes(hit.size_bytes)} • ${formatDate(hit.mtime_ns)}`;
   el.docReaderText.textContent = "Loading extracted text...";
+
+  applyDocViewMode(hit);
 
   try {
     const detail = await apiJson(`/api/docs/${hit.file_id}`);
@@ -714,6 +762,34 @@ async function selectDocResult(idx) {
     el.docReaderText.textContent = `Could not load text: ${err.message}`;
   }
 }
+
+el.btnDocModePreview.addEventListener("click", () => {
+  const hit = docState.results[docState.selectedIndex];
+  if (!hit) return;
+  docState.viewMode = "preview";
+  applyDocViewMode(hit);
+});
+
+el.btnDocModeText.addEventListener("click", () => {
+  const hit = docState.results[docState.selectedIndex];
+  if (!hit) return;
+  docState.viewMode = "text";
+  applyDocViewMode(hit);
+});
+
+el.btnDocPrevPage.addEventListener("click", () => {
+  const hit = docState.results[docState.selectedIndex];
+  if (!hit || docState.currentPage <= 1) return;
+  docState.currentPage -= 1;
+  loadDocPageImage(hit);
+});
+
+el.btnDocNextPage.addEventListener("click", () => {
+  const hit = docState.results[docState.selectedIndex];
+  if (!hit || docState.currentPage >= docState.pageCount) return;
+  docState.currentPage += 1;
+  loadDocPageImage(hit);
+});
 
 el.docSearchForm.addEventListener("submit", (e) => {
   e.preventDefault();
