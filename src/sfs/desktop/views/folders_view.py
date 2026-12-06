@@ -135,8 +135,7 @@ class FoldersView(QWidget):
         self._photo_prog_lbl = QLabel("")
         self._photo_prog_lbl.setProperty("class", "panelProgressText")
         self._btn_pause_photos = QPushButton("Pause")
-        self._btn_pause_photos.setProperty("class", "secondaryBtn")
-        self._btn_pause_photos.setFixedHeight(24)
+        self._btn_pause_photos.setProperty("class", "rowActionBtn")
         self._btn_pause_photos.clicked.connect(self._toggle_pause_photos)
         pp_top.addWidget(self._photo_prog_lbl, 1)
         pp_top.addWidget(self._btn_pause_photos)
@@ -208,8 +207,7 @@ class FoldersView(QWidget):
         self._doc_prog_lbl = QLabel("")
         self._doc_prog_lbl.setProperty("class", "panelProgressText")
         self._btn_pause_docs = QPushButton("Pause")
-        self._btn_pause_docs.setProperty("class", "secondaryBtn")
-        self._btn_pause_docs.setFixedHeight(24)
+        self._btn_pause_docs.setProperty("class", "rowActionBtn")
         self._btn_pause_docs.clicked.connect(self._toggle_pause_docs)
         dp_top.addWidget(self._doc_prog_lbl, 1)
         dp_top.addWidget(self._btn_pause_docs)
@@ -377,6 +375,20 @@ class FoldersView(QWidget):
                 f"{docs} doc{'s' if docs != 1 else ''} • {chunks} chunks"
             )
             self._doc_prog_wrap.hide()
+
+        # Keep live polling active whenever EITHER manual workers OR startup reconciliation is indexing
+        any_bg_active = (
+            self._photo_worker is not None
+            or self._doc_worker is not None
+            or self._reconcile_worker is not None
+            or bool(d_status.indexing)
+            or bool(p_status.current_file)
+            or p_status.queued > 0
+        )
+        if any_bg_active and not self._progress_timer.isActive():
+            self._progress_timer.start()
+        elif not any_bg_active and self._progress_timer.isActive():
+            self._progress_timer.stop()
 
     def _toggle_pause_photos(self) -> None:
         if self.container.pipeline.is_paused:

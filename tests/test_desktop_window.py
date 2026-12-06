@@ -653,3 +653,32 @@ def test_double_clicking_graphical_folder_opens_windows_explorer(
         assert Path(opened_paths[0]).resolve() == docs_dir.resolve()
     finally:
         win.close()
+
+
+def test_folders_view_auto_starts_progress_timer_for_startup_reconciliation(
+    qapp, window_container
+) -> None:
+    """Regression test: reopening app while startup reconciliation indexes docs must auto-start live polling."""
+    with window_container.doc_pipeline._lock:
+        window_container.doc_pipeline._indexing = True
+        window_container.doc_pipeline._processed = 12
+        window_container.doc_pipeline._total_to_index = 40
+        window_container.doc_pipeline._current_file = "report.pdf"
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        assert fv._progress_timer.isActive()
+        assert "12/40" in fv._doc_prog_lbl.text()
+
+        # Once startup reconciliation finishes, polling stops cleanly
+        with window_container.doc_pipeline._lock:
+            window_container.doc_pipeline._indexing = False
+            window_container.doc_pipeline._current_file = None
+            window_container.doc_pipeline._total_to_index = 0
+        fv._poll_live_progress()
+        assert not fv._progress_timer.isActive()
+    finally:
+        with window_container.doc_pipeline._lock:
+            window_container.doc_pipeline._indexing = False
+        win.close()
