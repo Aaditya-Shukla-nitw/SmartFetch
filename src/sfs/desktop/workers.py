@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import io
+import logging
 from pathlib import Path
 import time
 from typing import Literal
+
+logger = logging.getLogger(__name__)
 
 from PIL import Image, ImageOps
 
@@ -188,6 +191,7 @@ def make_qt_search_thread(container: SfsContainer):
                         )
                         self.finished_search.emit(bundle)
                     except Exception as exc:
+                        logger.exception("Desktop search failed for query=%r mode=%s", query, mode)
                         self.failed_search.emit(str(exc))
 
     return _SearchThread()
@@ -239,7 +243,7 @@ def make_qt_thumb_thread():
                         if raw:
                             self.thumb_ready.emit(path, raw)
                     except Exception:
-                        pass
+                        logger.warning("Failed to render thumbnail for %s", path, exc_info=True)
 
     return _ThumbThread()
 
@@ -265,6 +269,7 @@ def make_qt_index_worker(container: SfsContainer, folder: str, kind: Literal["ph
                     summary = container.doc_pipeline.index_directory(folder, recursive=True)
                 self.signals.finished.emit(kind, summary)
             except Exception as exc:
+                logger.exception("Background %s indexing failed for %s", kind, folder)
                 self.signals.failed.emit(str(exc))
 
     return _Worker()
@@ -293,6 +298,7 @@ def make_qt_reconcile_worker(container: SfsContainer):
                     doc_sum = fut_docs.result()
                 self.signals.finished.emit({"photos": photo_sum, "docs": doc_sum})
             except Exception as exc:
+                logger.exception("Background folder reconciliation failed")
                 self.signals.failed.emit(str(exc))
 
     return _Worker()

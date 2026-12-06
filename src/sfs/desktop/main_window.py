@@ -391,10 +391,18 @@ class SmartVaultWindow(QMainWindow):
 
     def set_engine_ready(self, ready: bool) -> None:
         self._engine_ready = ready
+        self._status_pill.setToolTip("")
         if ready:
             self._set_status("ready", "Ready")
         else:
             self._set_status("loading", "Warming up...")
+
+    def set_engine_error(self, message: str) -> None:
+        """Surface startup or background engine failures honestly in red instead of faking Ready."""
+        self._engine_ready = False
+        self._set_status("error", "Error")
+        self._status_pill.setToolTip(message)
+        self.folders_view.show_error(message)
 
     def _on_busy_changed(self, busy: bool, label: str) -> None:
         if busy:

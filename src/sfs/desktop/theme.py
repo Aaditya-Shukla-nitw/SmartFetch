@@ -145,6 +145,11 @@ QLabel#StatusPill[state="busy"] {{
     border: 1px solid {COLOR_ACCENT_BORDER};
     color: {COLOR_ACCENT};
 }}
+QLabel#StatusPill[state="error"] {{
+    background-color: #FEE2E2;
+    border: 1px solid #FCA5A5;
+    color: #991B1B;
+}}
 
 /* --- Page Headings & Cards --- */
 QLabel#PageTitle {{
@@ -295,10 +300,17 @@ QFrame#InfoBanner {{
     border: 1px solid {COLOR_ACCENT_BORDER};
     border-radius: 9px;
 }}
+QFrame#InfoBanner[error="true"] {{
+    background-color: #FEF2F2;
+    border: 1px solid #FCA5A5;
+}}
 QLabel#InfoBannerText {{
     color: {COLOR_ACCENT};
     font-size: 12.5px;
     font-weight: 600;
+}}
+QLabel#InfoBannerText[error="true"] {{
+    color: #B91C1C;
 }}
 QLabel.panelProgressText {{
     color: {COLOR_ACCENT};
