@@ -73,6 +73,9 @@ def create_app(
 
         @app.get("/", include_in_schema=False)
         async def serve_gui_index() -> FileResponse:
-            return FileResponse(str(_UI_DIR / "index.html"))
+            return FileResponse(
+                str(_UI_DIR / "index.html"),
+                headers={"Cache-Control": "no-store, max-age=0"},
+            )
 
     return app

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NextGenFS — Semantic Image Search</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
   <div class="app-shell">
@@ -177,9 +177,17 @@
         <header class="page-header">
           <div>
             <h1>Collections &amp; Virtual Drive</h1>
-            <p class="subtitle">Pin live semantic folders here and mount them in Windows Explorer with <code>sfs mount S:</code>.</p>
+            <p class="subtitle">Pin live semantic folders here and mount them in Windows Explorer as <strong>S:\</strong>.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn-primary" id="btnMountDrive">Mount S:\ Drive</button>
+            <button class="btn-danger hidden" id="btnUnmountDrive">Unmount S:\</button>
           </div>
         </header>
+
+        <div class="folder-add-card hidden" id="driveNoticeCard">
+          <div class="root-meta" id="driveNoticeText"></div>
+        </div>
 
         <div class="folder-add-card">
           <form id="vfolderForm" class="manual-folder-form">
@@ -207,6 +215,6 @@
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="/static/app.js"></script>
+  <script type="module" src="/static/app.js?v=3"></script>
 </body>
 </html>
