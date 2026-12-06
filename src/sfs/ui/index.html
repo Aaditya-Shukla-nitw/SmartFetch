@@ -3,310 +3,430 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NextGenFS — Semantic Image Search</title>
-  <link rel="stylesheet" href="/static/styles.css?v=7" />
+  <title>NextGenFS — Local Semantic Search</title>
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Extensible Left Navigation Sidebar -->
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-logo">S</div>
-        <div>
-          <div class="brand-name">NextGenFS</div>
-          <div class="brand-sub">Visual Semantic Search</div>
+  <!-- ===================================================================== -->
+  <!-- PRIORITY #1: FLOATING QUICK-FIND UTILITY (Ctrl+Shift+F / ?mode=quick) -->
+  <!-- ===================================================================== -->
+  <div class="quick-overlay hidden" id="quickOverlay" role="dialog" aria-label="Quick Find">
+    <div class="quick-wave-bg" aria-hidden="true"></div>
+
+    <div class="quick-stack">
+      <!-- Collapsed Quick Pill (click or type to expand) -->
+      <div class="quick-pill-collapsed hidden" id="quickCollapsed">
+        <div class="quick-folder-badge">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
         </div>
+        <span class="quick-pill-placeholder">Find anything...</span>
+        <span class="quick-shortcut-chip">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 3l1.8 4.8L19 9.5l-5.2 1.7L12 16l-1.8-4.8L5 9.5l5.2-1.7L12 3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          Ctrl + Shift + F
+        </span>
       </div>
 
-      <nav class="nav-list">
-        <button class="nav-item active" data-view="search">
-          <span class="nav-icon">🔍</span>
-          <span>Search</span>
-        </button>
-        <button class="nav-item" data-view="folders">
-          <span class="nav-icon">📁</span>
-          <span>Folders &amp; Indexing</span>
-        </button>
-        <button class="nav-item" data-view="collections">
-          <span class="nav-icon">🗂️</span>
-          <span>Collections</span>
-        </button>
-        <button class="nav-item" data-view="docs">
-          <span class="nav-icon">📄</span>
-          <span>Docs &amp; OCR</span>
-        </button>
+      <!-- Expanded Floating Utility Palette -->
+      <div class="quick-panel" id="quickPanel">
+        <form class="quick-input-row" id="quickForm">
+          <div class="quick-folder-badge sm">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+          </div>
+          <input
+            id="quickInput"
+            type="text"
+            placeholder='Find anything... e.g. "electricity bill", "INV-88412", "guy in a suit"'
+            autocomplete="off"
+          />
+          <button type="button" class="icon-btn hidden" id="quickClearBtn" title="Clear">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="quickCloseBtn" title="Close (Esc)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </form>
 
-        <div class="nav-divider">Upcoming</div>
-        <button class="nav-item disabled" disabled title="Planned for Phase 2">
-          <span class="nav-icon">✨</span>
-          <span>Smart Sort</span>
-          <span class="pill-soon">Soon</span>
-        </button>
-      </nav>
-
-      <div class="status-card" id="sidebarStatus">
-        <div class="status-row">
-          <span class="status-dot idle" id="statusDot"></span>
-          <span class="status-title" id="statusTitle">Ready</span>
+        <!-- Mode Filter Pills (strictly separate Docs vs Images) -->
+        <div class="quick-filters">
+          <div class="quick-tabs" id="quickTabs">
+            <button type="button" class="qtab active" data-qmode="docs">Documents</button>
+            <button type="button" class="qtab" data-qmode="images">Images</button>
+            <button type="button" class="qtab" data-qmode="ocr">Text (OCR)</button>
+            <button type="button" class="qtab" data-qmode="pdf">PDF</button>
+            <button type="button" class="qtab" data-qmode="collections">Collections</button>
+          </div>
+          <span class="quick-meta" id="quickMeta">Ready • Press Enter to search</span>
         </div>
-        <div class="status-meta" id="statusMeta">Loading index...</div>
-        <div class="status-current hidden" id="statusCurrent"></div>
+
+        <!-- Results + Optional Inline Preview Split -->
+        <div class="quick-body">
+          <div class="quick-results" id="quickResults">
+            <div class="quick-empty" id="quickEmpty">
+              Type a query to search your <strong>Documents &amp; OCR</strong> or switch to <strong>Images</strong> for visual photo search.
+            </div>
+          </div>
+
+          <div class="quick-preview hidden" id="quickPreview">
+            <div class="quick-preview-head">
+              <span class="quick-preview-title" id="quickPreviewTitle">Preview</span>
+              <button type="button" class="icon-btn sm" id="quickPreviewClose" title="Close preview">✕</button>
+            </div>
+            <div class="quick-preview-stage" id="quickPreviewStage">
+              <img id="quickPreviewImg" class="hidden" alt="Preview" />
+              <pre id="quickPreviewText" class="quick-preview-text hidden"></pre>
+            </div>
+            <div class="quick-preview-pager hidden" id="quickPreviewPager">
+              <button type="button" class="pill-btn sm" id="quickPrevPage">◀ Prev</button>
+              <span id="quickPageLabel">Page 1 / 1</span>
+              <button type="button" class="pill-btn sm" id="quickNextPage">Next ▶</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Quick Actions Footer -->
+        <div class="quick-footer">
+          <button type="button" class="qfoot-btn" id="qfOpenWorkspace">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="18" height="18" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M9 3v18" stroke="currentColor" stroke-width="1.8"/></svg>
+            Full Workspace
+          </button>
+          <button type="button" class="qfoot-btn" id="qfAddPhotoFolder">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/></svg>
+            + Photo Folder
+          </button>
+          <button type="button" class="qfoot-btn" id="qfAddDocFolder">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="1.8"/><path d="M14 2v6h6" stroke="currentColor" stroke-width="1.8"/></svg>
+            + Doc Folder
+          </button>
+          <button type="button" class="qfoot-btn" id="qfResync">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Re-sync Index
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- FULL SMARTVAULT LIGHT WORKSPACE                                       -->
+  <!-- ===================================================================== -->
+  <div class="app-shell" id="appShell">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-logo">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/></svg>
+          </div>
+          <span class="brand-name">NextGenFS</span>
+        </div>
+
+        <nav class="nav-list">
+          <button class="nav-item active" data-view="find">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            <span>Find</span>
+          </button>
+          <button class="nav-item" data-view="images">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M21 16l-5-5-4 4-2-2-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Images</span>
+          </button>
+          <button class="nav-item" data-view="docs">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="1.8"/><path d="M14 2v6h6M8 13h8M8 17h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <span>Docs &amp; OCR</span>
+          </button>
+          <button class="nav-item" data-view="collections">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Collections</span>
+          </button>
+          <button class="nav-item" data-view="folders">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            <span>Folders</span>
+          </button>
+        </nav>
+
+        <button class="quick-launch-btn" id="btnOpenQuickSidebar" type="button">
+          <span>Quick Find</span>
+          <kbd>Ctrl+Shift+F</kbd>
+        </button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="meter-card">
+          <div class="meter-row">
+            <span class="status-dot idle" id="statusDot"></span>
+            <span class="meter-title" id="statusTitle">Search Ready</span>
+          </div>
+          <div class="meter-bar"><div class="meter-fill" id="meterFill"></div></div>
+          <div class="meter-sub" id="statusMeta">0 photos • 0 docs</div>
+        </div>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
     <main class="main-area">
-      <!-- VIEW 1: SEARCH -->
-      <section class="view active" id="view-search">
-        <header class="search-header">
-          <form class="search-bar" id="searchForm">
-            <span class="search-icon">🔍</span>
-            <input
-              id="searchInput"
-              type="text"
-              placeholder="Describe a photo... e.g. a guy in a suit, sunset beach, passport photo"
-              autocomplete="off"
-              autofocus
-            />
-            <button type="button" id="clearBtn" class="icon-btn hidden" title="Clear">✕</button>
+      <!-- VIEW 1: FIND (SMARTVAULT HOME HERO) -->
+      <section class="view active" id="view-find">
+        <div class="hero-stage">
+          <div class="hero-mountains" aria-hidden="true"></div>
+          <div class="hero-orb-halo" aria-hidden="true"></div>
+          <div class="hero-orb" aria-hidden="true">
+            <svg width="42" height="42" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/></svg>
+          </div>
+
+          <div class="hero-top-actions">
+            <button class="pill-btn" id="btnHeroQuickMode" type="button">Floating Quick-Find (Ctrl+Shift+F)</button>
+          </div>
+
+          <div class="hero-copy">
+            <h1>Your files, <span class="accent-text">just a thought away.</span></h1>
+            <p>Search, find and organize anything locally — by visual meaning, exact IDs, or OCR text.</p>
+          </div>
+
+          <form class="hero-search-pill" id="heroSearchForm">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="#5E5D75" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="#5E5D75" stroke-width="2" stroke-linecap="round"/></svg>
+            <input id="heroSearchInput" type="text" placeholder='Find anything... e.g. "electricity bill", "guy in a suit", "INV-88412"' autocomplete="off" />
+            <button type="button" class="hero-mode-chip" id="heroModeToggle" title="Switch search lane">Docs</button>
+            <button type="submit" class="hero-go-btn" title="Search">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </form>
+
+          <div class="hero-chips">
+            <button type="button" class="suggestion-chip" data-lane="docs" data-q="invoice">Show my invoices &amp; bills</button>
+            <button type="button" class="suggestion-chip" data-lane="images" data-q="a guy in a suit">Photos of a guy in a suit</button>
+            <button type="button" class="suggestion-chip" data-lane="docs" data-q="marksheet">Find marksheets &amp; certificates</button>
+            <button type="button" class="suggestion-chip" data-lane="ocr" data-q="bill">Find text in scans (OCR)</button>
+          </div>
+        </div>
+
+        <div class="myspace-section">
+          <h2>My Space</h2>
+          <div class="myspace-grid">
+            <button type="button" class="space-card mint" data-jump="images">
+              <div class="space-icon mint"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.9"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M21 16l-5-5-4 4-2-2-5 5" stroke="currentColor" stroke-width="1.9"/></svg></div>
+              <div><div class="space-title">Images</div><div class="space-sub" id="spaceImagesCount">0 photos</div></div>
+            </button>
+            <button type="button" class="space-card peach" data-jump="docs">
+              <div class="space-icon peach"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="1.9"/><path d="M14 2v6h6M8 13h8M8 17h5" stroke="currentColor" stroke-width="1.9"/></svg></div>
+              <div><div class="space-title">Documents</div><div class="space-sub" id="spaceDocsCount">0 docs</div></div>
+            </button>
+            <button type="button" class="space-card lavender" data-jump="docs-ocr">
+              <div class="space-icon lavender"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 12h8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg></div>
+              <div><div class="space-title">OCR Scans</div><div class="space-sub" id="spaceOcrStatus">WinRT OCR</div></div>
+            </button>
+            <button type="button" class="space-card sky" data-jump="collections">
+              <div class="space-icon sky"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+              <div><div class="space-title">Collections</div><div class="space-sub" id="spaceColCount">0 saved</div></div>
+            </button>
+            <button type="button" class="space-card cream" data-jump="folders">
+              <div class="space-icon cream"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg></div>
+              <div><div class="space-title">Folders</div><div class="space-sub" id="spaceRootsCount">0 watched</div></div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: VISUAL IMAGE SEARCH (PURE PHOTOS) -->
+      <section class="view" id="view-images">
+        <div class="view-pad">
+          <form class="pill-search-bar" id="imgSearchForm">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="#6B5CE7" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="#6B5CE7" stroke-width="2" stroke-linecap="round"/></svg>
+            <input id="imgSearchInput" type="text" placeholder='Describe a photo visually... e.g. "a guy in a suit", "sunset beach"' autocomplete="off" />
+            <select id="imgLimitSelect" class="pill-select">
+              <option value="12">Top 12</option>
+              <option value="25" selected>Top 25</option>
+              <option value="50">Top 50</option>
+            </select>
+            <span class="status-pill mint" id="imgSearchSummary">Visual Search Ready</span>
             <button type="submit" class="btn-primary">Search</button>
           </form>
 
-          <div class="search-controls">
-            <label class="control-group">
-              <span>Folder</span>
-              <select id="folderFilter">
-                <option value="">All Indexed Folders</option>
-              </select>
-            </label>
-            <label class="control-group">
-              <span>Results</span>
-              <select id="limitSelect">
-                <option value="12" selected>12</option>
-                <option value="25">25</option>
-                <option value="50">50</option>
-              </select>
-            </label>
-            <div class="search-summary" id="searchSummary"></div>
-          </div>
-        </header>
-
-        <div class="search-workspace">
-          <!-- Left: Results list with small previews -->
-          <div class="results-pane">
-            <div class="results-list" id="resultsList">
-              <div class="empty-state" id="emptyState">
-                <div class="empty-icon">🖼️</div>
-                <h3>Search your local photos by meaning</h3>
-                <p>Type a description above and press <strong>Enter</strong>. Use <strong>↑ / ↓</strong> arrow keys to browse previews.</p>
-                <button class="btn-secondary" id="goFoldersBtn">Manage Indexed Folders</button>
+          <div class="split-workspace">
+            <div class="list-col">
+              <div class="empty-card" id="imgEmptyState">
+                <h3>Visual Photo Search</h3>
+                <p>Powered by MobileCLIP-S0 + 1-bit binary search. Describe any scene, outfit, or object.</p>
               </div>
-            </div>
-          </div>
-
-          <!-- Right: Large picture preview of top / selected result -->
-          <div class="preview-pane" id="previewPane">
-            <div class="preview-empty" id="previewEmpty">
-              <p>Top match preview will appear here</p>
+              <div class="card-list hidden" id="imgResultsList"></div>
             </div>
 
-            <div class="preview-content hidden" id="previewContent">
-              <div class="preview-stage">
-                <span class="top-badge hidden" id="topMatchBadge">#1 Top Match</span>
-                <img id="previewImage" alt="Selected photo preview" />
+            <aside class="preview-col">
+              <div class="empty-card" id="imgPreviewEmpty">
+                <p>Select a photo to inspect its full high-resolution preview.</p>
               </div>
-
-              <div class="preview-details">
-                <div class="preview-title-row">
-                  <h2 id="previewFilename">—</h2>
-                  <span class="score-pill" id="previewScore">0.000</span>
+              <div class="preview-card hidden" id="imgPreviewCard">
+                <div class="preview-top">
+                  <span class="rank-pill primary" id="imgPreviewRank">#1 Top Match</span>
+                  <span class="muted-text" id="imgPreviewScore"></span>
                 </div>
-                <div class="preview-path" id="previewPath">—</div>
-                <div class="preview-meta-row" id="previewMeta"></div>
-
-                <div class="preview-actions">
-                  <button class="btn-primary" id="btnOpenFile">Open Image</button>
-                  <button class="btn-secondary" id="btnRevealFile">Show in Explorer</button>
-                  <button class="btn-ghost" id="btnCopyPath">Copy Path</button>
+                <div class="preview-img-stage">
+                  <img id="imgPreviewEl" alt="Photo preview" />
+                </div>
+                <div class="preview-info">
+                  <div class="preview-name" id="imgPreviewName"></div>
+                  <div class="preview-path" id="imgPreviewPath"></div>
+                  <div class="muted-text" id="imgPreviewMeta"></div>
+                </div>
+                <div class="preview-btn-row">
+                  <button class="btn-primary" id="btnOpenImg" type="button">Open Photo</button>
+                  <button class="btn-soft" id="btnRevealImg" type="button">Show in Explorer</button>
+                  <button class="btn-soft" id="btnCopyImgPath" type="button">Copy Path</button>
                 </div>
               </div>
-            </div>
+            </aside>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 2: FOLDERS & INDEXING -->
-      <section class="view" id="view-folders">
-        <header class="page-header">
-          <div>
-            <h1>Folders &amp; Indexing</h1>
-            <p class="subtitle">Select folders on your PC to index and watch automatically for moves or renames.</p>
+      <!-- VIEW 3: DOCUMENTS & OCR (SEPARATE + PDF PREVIEW) -->
+      <section class="view" id="view-docs">
+        <div class="view-pad">
+          <div class="docs-metrics-row">
+            <div class="metric-tile peach">
+              <span class="metric-lbl">Indexed Docs</span>
+              <span class="metric-val" id="docMetricDocs">0</span>
+            </div>
+            <div class="metric-tile sky">
+              <span class="metric-lbl">Searchable Chunks</span>
+              <span class="metric-val" id="docMetricChunks">0</span>
+            </div>
+            <div class="metric-tile mint">
+              <span class="metric-lbl">OCR Engine</span>
+              <span class="metric-val sm" id="docMetricOcr">Checking...</span>
+            </div>
+            <div class="metric-tile lavender grow">
+              <span class="metric-lbl">Status</span>
+              <span class="metric-val sm" id="docStateText">Ready</span>
+            </div>
+            <button class="btn-primary" id="btnAddDocFolder" type="button">+ Add Doc Folder</button>
           </div>
-          <div class="header-actions">
-            <button class="btn-secondary" id="btnReindexAll">↻ Re-sync All</button>
-            <button class="btn-primary" id="btnBrowseFolder">+ Browse &amp; Add Folder</button>
-          </div>
-        </header>
 
-        <div class="folder-add-card">
-          <form id="manualFolderForm" class="manual-folder-form">
-            <input
-              id="manualFolderInput"
-              type="text"
-              placeholder="Or paste a folder path, e.g. C:\Users\aadit\Pictures"
-            />
-            <label class="checkbox-label">
-              <input type="checkbox" id="recursiveCheck" checked />
-              <span>Include subfolders</span>
-            </label>
-            <button type="submit" class="btn-secondary">Add Path</button>
+          <form class="pill-search-bar" id="docSearchForm">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="#6B5CE7" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="#6B5CE7" stroke-width="2" stroke-linecap="round"/></svg>
+            <input id="docSearchInput" type="text" placeholder='Search PDFs, Word docs, notes, or scanned IDs (e.g. "INV-88412" or "electricity bill")...' autocomplete="off" />
+            <div class="doc-type-pills" id="docTypePills">
+              <button type="button" class="dtpill active" data-dtype="">All</button>
+              <button type="button" class="dtpill" data-dtype="pdf">PDF</button>
+              <button type="button" class="dtpill" data-dtype="docx">Word</button>
+              <button type="button" class="dtpill" data-dtype="image_ocr">OCR</button>
+              <button type="button" class="dtpill" data-dtype="text">Text</button>
+            </div>
+            <button type="submit" class="btn-primary">Search</button>
           </form>
-        </div>
 
-        <div class="roots-section">
-          <h2>Watched Folders</h2>
-          <div class="roots-list" id="rootsList">
-            <div class="empty-state compact">No folders added yet. Click <strong>+ Browse &amp; Add Folder</strong> to begin.</div>
+          <div class="split-workspace">
+            <div class="list-col">
+              <div class="empty-card" id="docEmptyState">
+                <h3>Documents &amp; OCR Search</h3>
+                <p>Completely separate from your photos. Search exact invoice/ID codes or plain-English meaning.</p>
+              </div>
+              <div class="card-list hidden" id="docResultsList"></div>
+            </div>
+
+            <aside class="preview-col">
+              <div class="empty-card" id="docReaderEmpty">
+                <p>Select a document match to preview the matching PDF page or extracted text.</p>
+              </div>
+              <div class="preview-card hidden" id="docReaderCard">
+                <div class="preview-top">
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="rank-pill primary" id="docReaderBadge">PDF</span>
+                    <span class="muted-text" id="docReaderPages"></span>
+                  </div>
+                  <div class="seg-toggle hidden" id="docViewToggle">
+                    <button type="button" class="seg-btn active" id="btnDocModePreview">Preview</button>
+                    <button type="button" class="seg-btn" id="btnDocModeText">Text</button>
+                  </div>
+                </div>
+
+                <div class="doc-visual-stage hidden" id="docVisualStage">
+                  <img id="docPreviewImg" alt="Document page preview" />
+                </div>
+
+                <div class="doc-text-stage" id="docTextStage">
+                  <pre id="docReaderText"></pre>
+                </div>
+
+                <div class="doc-pager-row hidden" id="docPager">
+                  <button type="button" class="btn-soft sm" id="btnDocPrevPage">◀ Prev</button>
+                  <span class="muted-text" id="docPagerLabel">Page 1 / 1</span>
+                  <button type="button" class="btn-soft sm" id="btnDocNextPage">Next ▶</button>
+                </div>
+
+                <div class="preview-info">
+                  <div class="preview-name" id="docReaderFilename"></div>
+                  <div class="preview-path" id="docReaderPath"></div>
+                </div>
+
+                <div class="preview-btn-row">
+                  <button class="btn-primary" id="btnOpenDoc" type="button">Open Document</button>
+                  <button class="btn-soft" id="btnRevealDoc" type="button">Show in Explorer</button>
+                  <button class="btn-soft" id="btnCopyDocPath" type="button">Copy Path</button>
+                </div>
+              </div>
+            </aside>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 3: COLLECTIONS (SAVED SEMANTIC SEARCHES) -->
+      <!-- VIEW 4: COLLECTIONS -->
       <section class="view" id="view-collections">
-        <header class="page-header">
-          <div>
-            <h1>Collections</h1>
-            <p class="subtitle">Save your favorite visual searches and open them anytime with one click.</p>
+        <div class="view-pad">
+          <div class="section-head">
+            <div>
+              <h2>Collections</h2>
+              <p class="muted-text">Save your favorite visual searches and open them with one click.</p>
+            </div>
           </div>
-        </header>
 
-        <div class="folder-add-card">
-          <form id="vfolderForm" class="manual-folder-form">
-            <input id="vfNameInput" type="text" placeholder="Collection name, e.g. Suits" required />
-            <input id="vfQueryInput" type="text" placeholder="Visual query, e.g. a guy in a suit" required />
-            <select id="vfTopKSelect" class="control-group" style="background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;">
+          <form class="pill-search-bar" id="vfolderForm">
+            <input id="vfNameInput" type="text" placeholder="Collection name (e.g. Suits)" required />
+            <input id="vfQueryInput" type="text" placeholder="Visual query (e.g. a guy in a suit)" required />
+            <select id="vfTopKSelect" class="pill-select">
               <option value="15">Top 15</option>
               <option value="25" selected>Top 25</option>
               <option value="50">Top 50</option>
             </select>
             <button type="submit" class="btn-primary">+ Save Collection</button>
           </form>
-        </div>
 
-        <div class="roots-section">
-          <h2>Saved Collections</h2>
-          <div class="roots-list" id="vfoldersList">
-            <div class="empty-state compact">No saved collections yet. Create one above to pin a live visual search.</div>
+          <div class="card-list" id="vfoldersList">
+            <div class="empty-card">No saved collections yet. Create one above to pin a live visual search.</div>
           </div>
         </div>
       </section>
 
-      <!-- VIEW 4: DOCUMENTS & OCR (COMPLETELY SEPARATE FROM PHOTO SEARCH) -->
-      <section class="view" id="view-docs">
-        <header class="search-header">
-          <div class="doc-metrics-bar">
-            <div class="doc-metric-card">
-              <span class="doc-metric-label">Indexed Docs</span>
-              <span class="doc-metric-value" id="docMetricDocs">0</span>
+      <!-- VIEW 5: FOLDERS (SEPARATE PHOTO & DOCUMENT ROOTS) -->
+      <section class="view" id="view-folders">
+        <div class="view-pad">
+          <div class="section-head">
+            <div>
+              <h2>Watched Folders</h2>
+              <p class="muted-text">Photo folders and Document folders are indexed completely separately.</p>
             </div>
-            <div class="doc-metric-card">
-              <span class="doc-metric-label">Searchable Chunks</span>
-              <span class="doc-metric-value" id="docMetricChunks">0</span>
-            </div>
-            <div class="doc-metric-card">
-              <span class="doc-metric-label">OCR Engine</span>
-              <span class="doc-metric-value small" id="docMetricOcr">Checking...</span>
-            </div>
-            <div class="doc-metric-card status">
-              <span class="doc-metric-label">Status</span>
-              <span class="doc-metric-status" id="docMetricState">
-                <span class="status-dot idle" id="docStateDot"></span>
-                <span id="docStateText">Ready</span>
-              </span>
-            </div>
-            <button class="btn-primary" id="btnAddDocFolder" type="button" style="margin-left:auto;">+ Add Doc Folder</button>
+            <button class="btn-soft" id="btnReindexAll" type="button">Re-sync All</button>
           </div>
 
-          <form class="search-bar" id="docSearchForm">
-            <span class="search-bar-icon">📄</span>
-            <input
-              id="docSearchInput"
-              type="text"
-              placeholder='Search PDFs, DOCX, notes, or scanned IDs/invoices (e.g. "INV-88412" or "electricity bill")...'
-              autocomplete="off"
-            />
-            <button type="submit" class="btn-primary" id="docSearchBtn">Search Docs</button>
-          </form>
+          <div class="folders-grid">
+            <div class="folder-panel">
+              <div class="folder-panel-head">
+                <h3>Photo Folders (Visual Search)</h3>
+                <button class="btn-primary sm" id="btnBrowsePhotoFolder" type="button">+ Add Photo Folder</button>
+              </div>
+              <div class="card-list" id="photoRootsList"></div>
+            </div>
 
-          <div class="search-controls">
-            <span class="search-summary" id="docStatusSummary">Type an exact code or plain-English query to search your documents.</span>
+            <div class="folder-panel">
+              <div class="folder-panel-head">
+                <h3>Document Folders (PDF, Word &amp; OCR)</h3>
+                <button class="btn-primary sm" id="btnBrowseDocFolder2" type="button">+ Add Doc Folder</button>
+              </div>
+              <div class="card-list" id="docRootsList"></div>
+            </div>
           </div>
-
-          <div class="doc-folders-bar hidden" id="docFoldersBar"></div>
-        </header>
-
-        <div class="search-workspace">
-          <div class="results-pane">
-            <div class="empty-state" id="docEmptyState">
-              <div class="empty-icon">📄</div>
-              <h3>Documents &amp; OCR Search</h3>
-              <p>Separate from your photo index. Add a folder of PDFs, Word docs, notes, or scanned documents, then search by exact IDs or meaning.</p>
-            </div>
-            <div class="results-list hidden" id="docResultsList"></div>
-          </div>
-
-          <aside class="preview-pane">
-            <div class="preview-placeholder" id="docReaderPlaceholder">
-              <div class="preview-placeholder-icon">📖</div>
-              <p>Select a document match to read its extracted text and open the file.</p>
-            </div>
-
-            <div class="preview-content hidden" id="docReaderContent">
-              <div class="preview-header">
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <span class="badge-top" id="docReaderBadge">PDF</span>
-                  <span class="preview-score" id="docReaderPages"></span>
-                </div>
-                <div class="doc-view-toggle hidden" id="docViewToggle">
-                  <button type="button" class="toggle-btn active" id="btnDocModePreview">Preview</button>
-                  <button type="button" class="toggle-btn" id="btnDocModeText">Text</button>
-                </div>
-              </div>
-
-              <div class="doc-preview-stage hidden" id="docPreviewStage">
-                <img id="docPreviewImg" alt="Document page preview" />
-                <div class="doc-pager hidden" id="docPager">
-                  <button type="button" class="btn-secondary" id="btnDocPrevPage">◀ Prev</button>
-                  <span id="docPagerLabel">Page 1 / 1</span>
-                  <button type="button" class="btn-secondary" id="btnDocNextPage">Next ▶</button>
-                </div>
-              </div>
-
-              <div class="doc-reader-box" id="docReaderBox">
-                <pre class="doc-reader-text" id="docReaderText"></pre>
-              </div>
-
-              <div class="preview-meta">
-                <div class="preview-filename" id="docReaderFilename"></div>
-                <div class="preview-path" id="docReaderPath"></div>
-                <div class="preview-details" id="docReaderMeta"></div>
-              </div>
-
-              <div class="preview-actions">
-                <button class="btn-primary" id="btnOpenDoc">Open Document</button>
-                <button class="btn-secondary" id="btnRevealDoc">Show in Explorer</button>
-                <button class="btn-secondary" id="btnCopyDocPath">Copy Path</button>
-              </div>
-            </div>
-          </aside>
         </div>
       </section>
     </main>
   </div>
 
-  <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>
-
-  <script type="module" src="/static/app.js?v=7"></script>
+  <script type="module" src="/static/app.js?v=8"></script>
 </body>
 </html>

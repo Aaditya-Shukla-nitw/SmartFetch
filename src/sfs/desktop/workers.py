@@ -1,0 +1,190 @@
+"""Background search, preview rendering, and 10-minute idle RAM management for the Desktop App."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import io
+from pathlib import Path
+import time
+from typing import Literal
+
+from PIL import Image, ImageOps
+
+from sfs.container import SfsContainer
+from sfs.core.types import SearchQuery, SearchResult
+from sfs.docs.types import DocSearchResult
+
+SearchMode = Literal["all", "documents", "images", "pdf", "ocr"]
+
+
+@dataclass
+class SearchBundle:
+    query: str
+    mode: SearchMode
+    seq_id: int
+    elapsed_ms: float
+    doc_results: list[DocSearchResult] = field(default_factory=list)
+    image_results: list[SearchResult] = field(default_factory=list)
+
+
+def run_desktop_search(
+    container: SfsContainer,
+    query: str,
+    mode: SearchMode = "all",
+    *,
+    seq_id: int = 0,
+    limit: int = 8,
+) -> SearchBundle:
+    """Execute isolated Document and/or Visual Image search cleanly on a single worker thread.
+
+    - `all`: runs BOTH Documents & OCR and Visual Images separately (for side-by-side display, never mixing scores).
+    - `documents`: Docs & OCR only (all doc types).
+    - `images`: Visual photo search only.
+    - `pdf`: Docs & OCR filtered to PDFs only.
+    - `ocr`: Docs & OCR filtered to scanned OCR images only.
+    """
+    q = query.strip()
+    t0 = time.perf_counter()
+    if not q:
+        return SearchBundle(query=q, mode=mode, seq_id=seq_id, elapsed_ms=0.0)
+
+    doc_hits: list[DocSearchResult] = []
+    img_hits: list[SearchResult] = []
+
+    if mode == "all":
+        doc_hits = container.doc_search_engine.search(q, limit=limit)
+        img_hits = container.search_engine.search(SearchQuery(query=q, limit=limit))
+    elif mode == "documents":
+        doc_hits = container.doc_search_engine.search(q, limit=limit)
+    elif mode == "pdf":
+        doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type="pdf")
+    elif mode == "ocr":
+        doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type="image_ocr")
+    elif mode == "images":
+        img_hits = container.search_engine.search(SearchQuery(query=q, limit=limit))
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    return SearchBundle(
+        query=q,
+        mode=mode,
+        seq_id=seq_id,
+        elapsed_ms=elapsed_ms,
+        doc_results=doc_hits,
+        image_results=img_hits,
+    )
+
+
+class IdleModelManager:
+    """Keeps lightweight search encoders warm while active and unloads them after idle_seconds."""
+
+    def __init__(self, container: SfsContainer, *, idle_seconds: float = 600.0) -> None:
+        self.container = container
+        self.idle_seconds = float(idle_seconds)
+        self._last_activity = time.monotonic()
+        self._unloaded = False
+
+    def touch(self) -> None:
+        self._last_activity = time.monotonic()
+        self._unloaded = False
+
+    def check_and_unload(self, *, now: float | None = None) -> bool:
+        """Unload vision + text query models if idle past idle_seconds. Returns True if unloaded."""
+        if self._unloaded:
+            return False
+        current = time.monotonic() if now is None else now
+        if (current - self._last_activity) < self.idle_seconds:
+            return False
+        vis = self.container.vision_embedder
+        for fn_name in ("unload_all", "unload_image_encoder", "unload"):
+            fn = getattr(vis, fn_name, None)
+            if callable(fn):
+                fn()
+                break
+        self.container.text_embedder.unload()
+        self._unloaded = True
+        return True
+
+
+def render_pdf_page_png(path: str | Path, page_num: int = 1, *, scale: float = 1.6) -> bytes:
+    """Render a single PDF page to crisp PNG bytes via pypdfium2."""
+    import pypdfium2 as pdfium
+
+    doc = pdfium.PdfDocument(str(path))
+    try:
+        if len(doc) == 0:
+            return b""
+        idx = max(0, min(page_num - 1, len(doc) - 1))
+        page = doc[idx]
+        try:
+            bitmap = page.render(scale=scale)
+            try:
+                img = bitmap.to_pil()
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+    finally:
+        doc.close()
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def render_image_preview_png(path: str | Path, *, max_size: tuple[int, int] = (900, 900)) -> bytes:
+    """Load an image with EXIF auto-rotation and resize cleanly for preview/thumbnails."""
+    with Image.open(path) as raw:
+        img = ImageOps.exif_transpose(raw).convert("RGB")
+        img.thumbnail(max_size, Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+
+def make_qt_search_worker(container: SfsContainer, query: str, mode: SearchMode, seq_id: int, limit: int = 8):
+    """Create a QRunnable that executes run_desktop_search off the UI thread."""
+    from PySide6.QtCore import QObject, QRunnable, Signal
+
+    class _Signals(QObject):
+        finished = Signal(object)
+        failed = Signal(str)
+
+    class _Worker(QRunnable):
+        def __init__(self) -> None:
+            super().__init__()
+            self.signals = _Signals()
+
+        def run(self) -> None:
+            try:
+                bundle = run_desktop_search(container, query, mode, seq_id=seq_id, limit=limit)
+                self.signals.finished.emit(bundle)
+            except Exception as exc:
+                self.signals.failed.emit(str(exc))
+
+    return _Worker()
+
+
+def make_qt_index_worker(container: SfsContainer, folder: str, kind: Literal["photos", "docs"]):
+    """Create a QRunnable that indexes a photo or document folder in the background."""
+    from PySide6.QtCore import QObject, QRunnable, Signal
+
+    class _Signals(QObject):
+        finished = Signal(str, dict)
+        failed = Signal(str)
+
+    class _Worker(QRunnable):
+        def __init__(self) -> None:
+            super().__init__()
+            self.signals = _Signals()
+
+        def run(self) -> None:
+            try:
+                if kind == "photos":
+                    summary = container.pipeline.index_directory(folder, recursive=True)
+                else:
+                    summary = container.doc_pipeline.index_directory(folder, recursive=True)
+                self.signals.finished.emit(kind, summary)
+            except Exception as exc:
+                self.signals.failed.emit(str(exc))
+
+    return _Worker()
