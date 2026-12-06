@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import signal
 import sys
 import threading
 
@@ -59,6 +60,13 @@ def run_desktop_app(data_dir: Path | None = None) -> int:
                 preload_fn()
             except Exception:
                 pass
+        # Also preload lightweight BGE-small text embedder so first Docs search is instant
+        ensure_doc_fn = getattr(container.text_embedder, "_ensure_loaded", None)
+        if callable(ensure_doc_fn):
+            try:
+                ensure_doc_fn()
+            except Exception:
+                pass
 
     threading.Thread(target=_startup_bg, name="sfs-desktop-startup", daemon=True).start()
 
@@ -91,12 +99,21 @@ def run_desktop_app(data_dir: Path | None = None) -> int:
     act_quit = QAction("Quit NextGenFS", menu)
 
     def _quit_cleanly() -> None:
+        sig_timer.stop()
         idle_timer.stop()
         hotkey_filter.unregister()
         tray.hide()
         launcher.hide_launcher()
+        launcher.shutdown()
         container.close()
         app.quit()
+
+    # Let Python process Ctrl+C (SIGINT) cleanly while Qt's C++ event loop is running
+    signal.signal(signal.SIGINT, lambda *_: _quit_cleanly())
+    sig_timer = QTimer()
+    sig_timer.setInterval(250)
+    sig_timer.timeout.connect(lambda: None)
+    sig_timer.start()
 
     act_quit.triggered.connect(_quit_cleanly)
     menu.addAction(act_search)

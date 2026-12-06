@@ -107,3 +107,52 @@ def test_preview_renderers_and_pyside6_imports(tmp_path: Path) -> None:
 
     assert render_image_preview_png(png_path).startswith(b"\x89PNG")
     assert render_pdf_page_png(pdf_path, page_num=1).startswith(b"\x89PNG")
+
+
+def test_persistent_search_thread_handles_multiple_consecutive_searches(
+    tmp_path: Path, sample_images_dir: dict[str, Path]
+) -> None:
+    """Verify the persistent SearchThread works reliably across 5 consecutive searches."""
+    import time
+    from PySide6.QtCore import QCoreApplication
+    from sfs.desktop.workers import make_qt_search_thread
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    vision = CountingVisionEmbedder()
+    text = MockTextEmbedder()
+    settings = Settings(data_dir=tmp_path / "data", models_dir=tmp_path / "models")
+    container = SfsContainer(settings=settings, vision_embedder=vision, text_embedder=text)
+
+    try:
+        container.pipeline.index_directory(sample_images_dir["root"])
+        docs_dir = tmp_path / "docs"
+        docs_dir.mkdir()
+        (docs_dir / "bill.txt").write_text("Electricity invoice INV-12345\n", encoding="utf-8")
+        container.doc_pipeline.index_directory(docs_dir)
+
+        received = []
+        thread = make_qt_search_thread(container)
+        thread.finished_search.connect(lambda b: received.append(b))
+        thread.start()
+
+        try:
+            queries = [
+                ("electricity", "all"),
+                ("suit", "images"),
+                ("INV-12345", "documents"),
+                ("sunset", "images"),
+                ("bill", "all"),
+            ]
+            for seq, (q, mode) in enumerate(queries, start=1):
+                before = len(received)
+                thread.submit(q, mode, seq, 5)
+                deadline = time.monotonic() + 3.0
+                while len(received) == before and time.monotonic() < deadline:
+                    app.processEvents()
+                    time.sleep(0.01)
+                assert len(received) == before + 1, f"Search #{seq} ({q!r}) did not emit!"
+                assert received[-1].seq_id == seq
+        finally:
+            thread.stop()
+    finally:
+        container.close()

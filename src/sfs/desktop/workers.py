@@ -141,27 +141,107 @@ def render_image_preview_png(path: str | Path, *, max_size: tuple[int, int] = (9
         return buf.getvalue()
 
 
-def make_qt_search_worker(container: SfsContainer, query: str, mode: SearchMode, seq_id: int, limit: int = 8):
-    """Create a QRunnable that executes run_desktop_search off the UI thread."""
-    from PySide6.QtCore import QObject, QRunnable, Signal
+def make_qt_search_thread(container: SfsContainer):
+    """Create a persistent QThread that executes searches reliably without GC/signal drops.
 
-    class _Signals(QObject):
-        finished = Signal(object)
-        failed = Signal(str)
+    Keeps a single latest-request slot so rapid typing skips stale queries automatically
+    and reuses one warm SQLite connection across unlimited consecutive searches.
+    """
+    import threading
+    from PySide6.QtCore import QThread, Signal
 
-    class _Worker(QRunnable):
+    class _SearchThread(QThread):
+        finished_search = Signal(object)
+        failed_search = Signal(str)
+
         def __init__(self) -> None:
             super().__init__()
-            self.signals = _Signals()
+            self._lock = threading.Lock()
+            self._event = threading.Event()
+            self._stop = False
+            self._pending: tuple[str, SearchMode, int, int] | None = None
+
+        def submit(self, query: str, mode: SearchMode, seq_id: int, limit: int = 8) -> None:
+            with self._lock:
+                self._pending = (query, mode, seq_id, limit)
+            self._event.set()
+
+        def stop(self) -> None:
+            self._stop = True
+            self._event.set()
+            self.wait(2000)
 
         def run(self) -> None:
-            try:
-                bundle = run_desktop_search(container, query, mode, seq_id=seq_id, limit=limit)
-                self.signals.finished.emit(bundle)
-            except Exception as exc:
-                self.signals.failed.emit(str(exc))
+            while not self._stop:
+                self._event.wait()
+                self._event.clear()
+                while not self._stop:
+                    with self._lock:
+                        req = self._pending
+                        self._pending = None
+                    if req is None:
+                        break
+                    query, mode, seq_id, limit = req
+                    try:
+                        bundle = run_desktop_search(
+                            container, query, mode, seq_id=seq_id, limit=limit
+                        )
+                        self.finished_search.emit(bundle)
+                    except Exception as exc:
+                        self.failed_search.emit(str(exc))
 
-    return _Worker()
+    return _SearchThread()
+
+
+def make_qt_thumb_thread():
+    """Create a persistent QThread that decodes small photo thumbnails off the main UI thread."""
+    from collections import deque
+    import threading
+    from PySide6.QtCore import QThread, Signal
+
+    class _ThumbThread(QThread):
+        thumb_ready = Signal(str, bytes)
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._lock = threading.Lock()
+            self._event = threading.Event()
+            self._stop = False
+            self._queue: deque[str] = deque()
+            self._queued_set: set[str] = set()
+
+        def request_many(self, paths: list[str]) -> None:
+            with self._lock:
+                for p in paths:
+                    if p not in self._queued_set:
+                        self._queued_set.add(p)
+                        self._queue.append(p)
+            self._event.set()
+
+        def stop(self) -> None:
+            self._stop = True
+            self._event.set()
+            self.wait(1500)
+
+        def run(self) -> None:
+            while not self._stop:
+                self._event.wait()
+                self._event.clear()
+                while not self._stop:
+                    with self._lock:
+                        path = self._queue.popleft() if self._queue else None
+                        if path is not None:
+                            self._queued_set.discard(path)
+                    if path is None:
+                        break
+                    try:
+                        raw = render_image_preview_png(path, max_size=(96, 96))
+                        if raw:
+                            self.thumb_ready.emit(path, raw)
+                    except Exception:
+                        pass
+
+    return _ThumbThread()
 
 
 def make_qt_index_worker(container: SfsContainer, folder: str, kind: Literal["photos", "docs"]):
