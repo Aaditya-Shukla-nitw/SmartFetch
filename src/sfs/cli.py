@@ -21,6 +21,8 @@ app = typer.Typer(
     help="NextGenFileSystem — Pure Visual Semantic Image Search",
     no_args_is_help=True,
 )
+vfolder_app = typer.Typer(help="Manage saved semantic virtual folders (for GUI & S:\\ drive)")
+app.add_typer(vfolder_app, name="vfolder")
 console = Console()
 
 
@@ -253,6 +255,89 @@ def cmd_gui(
     settings = Settings(data_dir=data_dir) if data_dir else Settings()
     fastapi_app = create_app(settings=settings)
     uvicorn.run(fastapi_app, host="127.0.0.1", port=port, log_level="warning")
+
+
+@vfolder_app.command("add")
+def cmd_vfolder_add(
+    name: str = typer.Argument(..., help="Virtual folder name, e.g. Suits"),
+    query: str = typer.Argument(..., help="Visual search query, e.g. 'a guy in a suit'"),
+    top_k: int = typer.Option(25, "--top-k", "-k", min=1, max=200),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Create or update a saved semantic virtual folder."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        vf = container.vfolder_repo.upsert_folder(name=name, query=query, top_k=top_k)
+        console.print(
+            f"[green]Saved virtual folder[/green] [bold]{vf.name}[/bold] "
+            f"(query={vf.query!r}, top_k={vf.top_k})"
+        )
+    finally:
+        container.close()
+
+
+@vfolder_app.command("list")
+def cmd_vfolder_list(data_dir: Optional[Path] = typer.Option(None, "--data-dir")) -> None:
+    """List all saved semantic virtual folders."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        folders = container.vfolder_repo.list_folders()
+        if not folders:
+            console.print("[yellow]No virtual folders saved yet.[/yellow] Add one with: sfs vfolder add Suits \"a guy in a suit\"")
+            return
+        table = Table(title="Saved Virtual Semantic Folders")
+        table.add_column("ID", style="dim", width=4)
+        table.add_column("Folder Name", style="bold cyan")
+        table.add_column("Search Query")
+        table.add_column("Top K", justify="right", width=6)
+        for vf in folders:
+            table.add_row(str(vf.id), vf.name, vf.query, str(vf.top_k))
+        console.print(table)
+    finally:
+        container.close()
+
+
+@vfolder_app.command("remove")
+def cmd_vfolder_remove(
+    name: str = typer.Argument(..., help="Virtual folder name to remove"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Delete a saved semantic virtual folder."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        removed = container.vfolder_repo.delete_by_name(name)
+        if removed:
+            console.print(f"[green]Removed virtual folder:[/green] {name}")
+        else:
+            console.print(f"[yellow]Virtual folder not found:[/yellow] {name}")
+    finally:
+        container.close()
+
+
+@app.command("mount")
+def cmd_mount(
+    drive: str = typer.Argument("S:", help="Windows drive letter to mount, e.g. S:"),
+    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
+) -> None:
+    """Mount a read-only virtual semantic drive in Windows Explorer (requires WinFsp)."""
+    from sfs.vfs.drive import mount_semantic_drive
+
+    mountpoint = drive.strip().rstrip("\\")
+    if len(mountpoint) == 1:
+        mountpoint = f"{mountpoint}:"
+
+    container = _build_container(data_dir=data_dir)
+    try:
+        console.print(
+            f"[bold cyan]Mounting NextGenFS virtual drive at {mountpoint}\\[/bold cyan] "
+            f"(Press Ctrl+C to unmount)"
+        )
+        mount_semantic_drive(container, mountpoint=mountpoint)
+    except RuntimeError as exc:
+        console.print(Panel.fit(str(exc), title="WinFsp Required", border_style="yellow"))
+        raise typer.Exit(code=1)
+    finally:
+        container.close()
 
 
 if __name__ == "__main__":

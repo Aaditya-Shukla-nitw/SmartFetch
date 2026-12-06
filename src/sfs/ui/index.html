@@ -27,16 +27,15 @@
           <span class="nav-icon">📁</span>
           <span>Folders &amp; Indexing</span>
         </button>
+        <button class="nav-item" data-view="collections">
+          <span class="nav-icon">🗂️</span>
+          <span>Collections</span>
+        </button>
 
         <div class="nav-divider">Upcoming</div>
         <button class="nav-item disabled" disabled title="Planned for Phase 2">
           <span class="nav-icon">✨</span>
           <span>Smart Sort</span>
-          <span class="pill-soon">Soon</span>
-        </button>
-        <button class="nav-item disabled" disabled title="Planned for Phase 2">
-          <span class="nav-icon">🗂️</span>
-          <span>Collections</span>
           <span class="pill-soon">Soon</span>
         </button>
         <button class="nav-item disabled" disabled title="Planned next">
@@ -169,6 +168,36 @@
           <h2>Watched Folders</h2>
           <div class="roots-list" id="rootsList">
             <div class="empty-state compact">No folders added yet. Click <strong>+ Browse &amp; Add Folder</strong> to begin.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: COLLECTIONS (SAVED SEMANTIC FOLDERS & VIRTUAL DRIVE) -->
+      <section class="view" id="view-collections">
+        <header class="page-header">
+          <div>
+            <h1>Collections &amp; Virtual Drive</h1>
+            <p class="subtitle">Pin live semantic folders here and mount them in Windows Explorer with <code>sfs mount S:</code>.</p>
+          </div>
+        </header>
+
+        <div class="folder-add-card">
+          <form id="vfolderForm" class="manual-folder-form">
+            <input id="vfNameInput" type="text" placeholder="Folder name, e.g. Suits" required />
+            <input id="vfQueryInput" type="text" placeholder="Visual query, e.g. a guy in a suit" required />
+            <select id="vfTopKSelect" class="control-group" style="background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;">
+              <option value="15">Top 15</option>
+              <option value="25" selected>Top 25</option>
+              <option value="50">Top 50</option>
+            </select>
+            <button type="submit" class="btn-primary">+ Save Collection</button>
+          </form>
+        </div>
+
+        <div class="roots-section">
+          <h2>Saved Semantic Folders</h2>
+          <div class="roots-list" id="vfoldersList">
+            <div class="empty-state compact">No saved collections yet. Create one above to browse it here or on <strong>S:\</strong>.</div>
           </div>
         </div>
       </section>

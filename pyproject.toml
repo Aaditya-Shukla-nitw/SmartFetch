@@ -20,6 +20,11 @@ dependencies = [
     "watchdog>=5.0.0",
 ]
 
+[project.optional-dependencies]
+vfs = [
+    "winfspy>=0.7.0; sys_platform == 'win32'",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",

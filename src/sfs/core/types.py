@@ -23,6 +23,14 @@ class WatchRoot(BaseModel):
     created_at: str
 
 
+class VirtualFolder(BaseModel):
+    id: int
+    name: str
+    query: str
+    top_k: int = 25
+    created_at: str
+
+
 class FileRecord(BaseModel):
     id: int
     root_id: int | None = None

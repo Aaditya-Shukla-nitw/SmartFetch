@@ -14,7 +14,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel
 
 from sfs.container import SfsContainer
-from sfs.core.types import IndexStatus, SearchQuery, SearchResult, WatchRoot
+from sfs.core.types import IndexStatus, SearchQuery, SearchResult, VirtualFolder, WatchRoot
 
 router = APIRouter(prefix="/api", tags=["sfs"])
 
@@ -39,6 +39,12 @@ class SearchResponse(BaseModel):
     query: str
     count: int
     results: list[SearchResult]
+
+
+class CreateVirtualFolderRequest(BaseModel):
+    name: str
+    query: str
+    top_k: int = 25
 
 
 @router.get("/health")
@@ -217,3 +223,33 @@ async def pick_folder_dialog() -> dict[str, str | None]:
         return {"path": chosen}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Folder picker unavailable: {exc}") from exc
+
+
+# --- Virtual Semantic Folders (Collections & WinFsp Drive) ---
+
+@router.get("/vfolders", response_model=list[VirtualFolder])
+async def list_virtual_folders(request: Request) -> list[VirtualFolder]:
+    container = _get_container(request)
+    return container.vfolder_repo.list_folders()
+
+
+@router.post("/vfolders", response_model=VirtualFolder)
+async def create_virtual_folder(
+    payload: CreateVirtualFolderRequest, request: Request
+) -> VirtualFolder:
+    container = _get_container(request)
+    try:
+        return container.vfolder_repo.upsert_folder(
+            name=payload.name, query=payload.query, top_k=payload.top_k
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/vfolders/{folder_id}")
+async def delete_virtual_folder(folder_id: int, request: Request) -> dict[str, Any]:
+    container = _get_container(request)
+    removed = container.vfolder_repo.delete_folder(folder_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail=f"Virtual folder {folder_id} not found")
+    return {"removed": True, "folder_id": folder_id}

@@ -43,6 +43,11 @@ const el = {
   manualFolderInput: document.getElementById("manualFolderInput"),
   recursiveCheck: document.getElementById("recursiveCheck"),
   rootsList: document.getElementById("rootsList"),
+  vfolderForm: document.getElementById("vfolderForm"),
+  vfNameInput: document.getElementById("vfNameInput"),
+  vfQueryInput: document.getElementById("vfQueryInput"),
+  vfTopKSelect: document.getElementById("vfTopKSelect"),
+  vfoldersList: document.getElementById("vfoldersList"),
   toast: document.getElementById("toast"),
 };
 
@@ -80,6 +85,8 @@ function switchView(viewName) {
   });
   if (viewName === "folders") {
     refreshStatusAndRoots();
+  } else if (viewName === "collections") {
+    refreshVirtualFolders();
   }
 }
 
@@ -415,6 +422,81 @@ el.btnReindexAll.addEventListener("click", async () => {
     refreshStatusAndRoots();
   } catch (err) {
     showToast(`Re-sync failed: ${err.message}`);
+  }
+});
+
+// --- Collections / Virtual Folders ---
+
+async function refreshVirtualFolders() {
+  try {
+    const folders = await apiJson("/api/vfolders");
+    if (!folders.length) {
+      el.vfoldersList.innerHTML = `<div class="empty-state compact">No saved collections yet. Create one above to browse it here or on <strong>S:\\</strong>.</div>`;
+      return;
+    }
+    el.vfoldersList.innerHTML = "";
+    for (const vf of folders) {
+      const card = document.createElement("div");
+      card.className = "root-card";
+
+      const info = document.createElement("div");
+      const nameEl = document.createElement("div");
+      nameEl.className = "root-path";
+      nameEl.textContent = `S:\\${vf.name}\\`;
+      const metaEl = document.createElement("div");
+      metaEl.className = "root-meta";
+      metaEl.textContent = `Query: "${vf.query}"  •  Top ${vf.top_k}`;
+      info.append(nameEl, metaEl);
+
+      const actions = document.createElement("div");
+      actions.style.display = "flex";
+      actions.style.gap = "8px";
+
+      const openBtn = document.createElement("button");
+      openBtn.className = "btn-secondary";
+      openBtn.textContent = "View Photos";
+      openBtn.addEventListener("click", () => {
+        el.searchInput.value = vf.query;
+        el.clearBtn.classList.remove("hidden");
+        switchView("search");
+        runSearch();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "btn-danger";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", async () => {
+        await apiJson(`/api/vfolders/${vf.id}`, { method: "DELETE" });
+        showToast(`Deleted collection "${vf.name}"`);
+        refreshVirtualFolders();
+      });
+
+      actions.append(openBtn, delBtn);
+      card.append(info, actions);
+      el.vfoldersList.appendChild(card);
+    }
+  } catch (err) {
+    showToast(`Failed loading collections: ${err.message}`);
+  }
+}
+
+el.vfolderForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const vf = await apiJson("/api/vfolders", {
+      method: "POST",
+      body: JSON.stringify({
+        name: el.vfNameInput.value.trim(),
+        query: el.vfQueryInput.value.trim(),
+        top_k: Number(el.vfTopKSelect.value) || 25,
+      }),
+    });
+    el.vfNameInput.value = "";
+    el.vfQueryInput.value = "";
+    showToast(`Saved collection "${vf.name}"`);
+    refreshVirtualFolders();
+  } catch (err) {
+    showToast(`Error: ${err.message}`);
   }
 });
 
