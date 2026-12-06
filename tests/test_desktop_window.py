@@ -682,3 +682,26 @@ def test_folders_view_auto_starts_progress_timer_for_startup_reconciliation(
         with window_container.doc_pipeline._lock:
             window_container.doc_pipeline._indexing = False
         win.close()
+
+
+def test_home_recent_searches_scroll_independently_and_collapse_prefixes(
+    qapp, window_container
+) -> None:
+    """Regression test: Recent Searches scrolls in its own strip and collapses half-typed prefixes."""
+    from PySide6.QtCore import Qt
+
+    win = SmartVaultWindow(window_container)
+    try:
+        hv = win.home_view
+        assert hv._page_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert hv._recent_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+
+        hv.record_search("computer networks auton")
+        hv.record_search("computer networks autonomous")
+        hv.record_search("computer networks autonomous systems")
+
+        assert hv._recent_queries[0] == "computer networks autonomous systems"
+        assert "computer networks auton" not in hv._recent_queries
+        assert "computer networks autonomous" not in hv._recent_queries
+    finally:
+        win.close()
