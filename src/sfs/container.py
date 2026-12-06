@@ -73,6 +73,7 @@ class SfsContainer:
             file_repo=self.file_repo,
             search_repo=self.search_repo,
             vision_embedder=self.vision_embedder,
+            candidate_pool=self.settings.binary_candidate_pool,
         )
 
     def start_background_services(self, reconcile_on_start: bool = True) -> None:

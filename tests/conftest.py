@@ -25,15 +25,26 @@ def sample_images_dir(tmp_path: Path) -> dict[str, Path]:
     corpus = tmp_path / "images"
     corpus.mkdir(parents=True, exist_ok=True)
 
-    # Distinct visual color signatures with generic filenames
+    # Distinct visual color & spatial patterns (distinct 64-bit dHashes) with generic filenames
     sunset = corpus / "DSC_001.png"
-    _solid_band_image((240, 130, 50), (20, 90, 195)).save(sunset)
+    arr_sun = np.zeros((320, 480, 3), dtype=np.uint8)
+    arr_sun[:160, :, :] = (240, 130, 50)
+    arr_sun[160:, :, :] = (20, 90, 195)
+    # Horizontal gradient so dHash is non-zero and distinct
+    arr_sun[:, :, 0] = np.clip(arr_sun[:, :, 0].astype(np.int16) + np.linspace(-30, 30, 480, dtype=np.int16), 0, 255).astype(np.uint8)
+    Image.fromarray(arr_sun, mode="RGB").save(sunset)
 
     suit = corpus / "DSC_002.png"
-    _solid_band_image((35, 35, 45), (20, 20, 25)).save(suit)
+    arr_suit = np.full((320, 480, 3), (30, 30, 38), dtype=np.uint8)
+    arr_suit[40:280, 160:320, :] = (15, 15, 22)
+    arr_suit[60:140, 210:270, :] = (55, 55, 65)
+    Image.fromarray(arr_suit, mode="RGB").save(suit)
 
     forest = corpus / "DSC_003.png"
-    _solid_band_image((30, 160, 45), (20, 110, 30)).save(forest)
+    arr_for = np.full((320, 480, 3), (25, 145, 40), dtype=np.uint8)
+    for x in range(0, 480, 60):
+        arr_for[:, x : x + 25, 1] = 195
+    Image.fromarray(arr_for, mode="RGB").save(forest)
 
     return {"root": corpus, "sunset": sunset, "suit": suit, "forest": forest}
 

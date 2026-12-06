@@ -34,9 +34,11 @@ class Settings(BaseSettings):
     use_directml: bool = False
     onnx_enable_cpu_mem_arena: bool = False
 
-    # Indexing batching & memory
+    # Indexing batching, near-duplicate skip, & two-stage binary search
     ingest_batch_size: int = 32
     low_memory_mode: bool = True
+    near_dup_max_hamming: int = 4
+    binary_candidate_pool: int = 150
 
     # Supported image extensions & junk filtering
     supported_image_exts: set[str] = Field(

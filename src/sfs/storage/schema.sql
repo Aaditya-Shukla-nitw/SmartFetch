@@ -12,15 +12,20 @@ CREATE TABLE IF NOT EXISTS watched_roots (
     created_at  TEXT NOT NULL
 );
 
--- One row per unique image content (shared automatically across duplicate file copies)
+-- One row per unique visual image content (shared by exact & near-duplicate files)
+-- Stores 64-bit perceptual dHash and compact float16 embedding (1,024 bytes for 512-d)
 CREATE TABLE IF NOT EXISTS contents (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     content_hash    TEXT NOT NULL UNIQUE,
+    dhash           INTEGER,
     size_bytes      INTEGER NOT NULL,
     width           INTEGER,
     height          INTEGER,
+    embedding_f16   BLOB NOT NULL,
     indexed_at      TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_contents_dhash ON contents(dhash);
 
 -- One row per image path on disk, pointing to its shared content_id
 CREATE TABLE IF NOT EXISTS files (

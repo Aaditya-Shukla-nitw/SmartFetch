@@ -1,4 +1,4 @@
-"""Clean, unified visual image indexing pipeline."""
+"""Clean, unified visual image indexing pipeline with exact SHA-256 and dHash near-dup skipping."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Callable, Sequence
 from sfs.config import Settings
 from sfs.core.hashing import compute_sha256
 from sfs.core.types import ImageExtractionResult, IndexStatus
-from sfs.ingestion.extractors import ImageExtractor
+from sfs.ingestion.extractors import ImageExtractor, dhash_hamming_distance
 from sfs.models.base import VisionEmbedder
 from sfs.platform.base import FileIdentity, PlatformAdapter
 from sfs.storage.repositories import (
@@ -37,7 +37,7 @@ class _PreparedImage:
 
 
 class IndexingPipeline:
-    """Indexes images via one unified batched path: Dedup -> Thumbnail -> Vision AI -> SQLite."""
+    """Indexes images: Skip unchanged -> Exact/dHash dedup -> Thumbnail -> Vision AI -> SQLite."""
 
     def __init__(
         self,
@@ -58,6 +58,7 @@ class IndexingPipeline:
         self._stats_lock = threading.Lock()
         self._processed = 0
         self._deduplicated = 0
+        self._near_duplicates = 0
         self._skipped = 0
         self._moved = 0
         self._deleted = 0
@@ -149,6 +150,7 @@ class IndexingPipeline:
                 queued=self._queue.qsize(),
                 processed=self._processed,
                 deduplicated=self._deduplicated,
+                near_duplicates=self._near_duplicates,
                 skipped=self._skipped,
                 moved=self._moved,
                 deleted=self._deleted,
@@ -160,6 +162,17 @@ class IndexingPipeline:
                 watched_roots=roots,
             )
 
+    @staticmethod
+    def _find_near_dup_content_id(
+        dhash: int | None, existing_dhashes: Sequence[tuple[int, int]], max_hamming: int
+    ) -> int | None:
+        if dhash is None or max_hamming < 0:
+            return None
+        for cid, existing_h in existing_dhashes:
+            if dhash_hamming_distance(dhash, existing_h) <= max_hamming:
+                return cid
+        return None
+
     def index_paths(
         self,
         paths: Sequence[Path | str],
@@ -169,20 +182,41 @@ class IndexingPipeline:
         batch_size: int | None = None,
         on_progress: Callable[[int, int, Path, str], None] | None = None,
     ) -> dict[str, int]:
-        """Unified indexing entry point for 1 image or 10,000 images."""
+        """Unified indexing entry point for 1 image or 100,000 images."""
         eff_batch = max(1, int(batch_size or self.settings.ingest_batch_size))
         total = len(paths)
-        counts = {"indexed": 0, "deduplicated": 0, "skipped": 0, "failed": 0, "total": total}
+        counts = {
+            "indexed": 0,
+            "deduplicated": 0,
+            "near_duplicates": 0,
+            "skipped": 0,
+            "failed": 0,
+            "total": total,
+        }
         completed = 0
+        # Load compact (content_id, dhash) list once per run for < 0.1 ms near-duplicate matching
+        known_dhashes = (
+            self.file_repo.list_content_dhashes()
+            if (not force and self.settings.near_dup_max_hamming >= 0)
+            else []
+        )
 
         try:
             for start in range(0, total, eff_batch):
                 slice_paths = paths[start : start + eff_batch]
-                batch_results = self._process_batch(slice_paths, root_id=root_id, force=force)
+                batch_results = self._process_batch(
+                    slice_paths,
+                    root_id=root_id,
+                    force=force,
+                    known_dhashes=known_dhashes,
+                )
                 for fpath, outcome in batch_results:
                     completed += 1
                     if outcome == "deduplicated":
                         counts["deduplicated"] += 1
+                        counts["indexed"] += 1
+                    elif outcome == "near_duplicate":
+                        counts["near_duplicates"] += 1
                         counts["indexed"] += 1
                     else:
                         counts[outcome] = counts.get(outcome, 0) + 1
@@ -202,6 +236,7 @@ class IndexingPipeline:
         *,
         root_id: int | None,
         force: bool,
+        known_dhashes: list[tuple[int, int]],
     ) -> list[tuple[Path, str]]:
         outcomes: list[tuple[Path, str]] = []
         file_links: list[FileLinkPayload] = []
@@ -247,6 +282,7 @@ class IndexingPipeline:
                     root_id=root_id,
                 )
 
+                # Exact SHA-256 duplicate already in `contents` -> zero extraction, zero AI
                 if not force and self.file_repo.get_content_id_by_hash(sha256) is not None:
                     file_links.append(
                         FileLinkPayload(
@@ -279,7 +315,13 @@ class IndexingPipeline:
                     self._failed += 1
                 outcomes.append((canon_path, "failed"))
 
-        extracted_map: dict[str, tuple[_PreparedImage, ImageExtractionResult]] = {}
+        # Extract thumbnails + 64-bit dHash, and check near-duplicates before running Vision AI
+        max_hamming = -1 if force else self.settings.near_dup_max_hamming
+        extracted_for_ai: dict[str, tuple[_PreparedImage, ImageExtractionResult]] = {}
+        near_dup_target_cid: dict[str, int] = {}       # sha256 -> existing DB content_id
+        near_dup_target_hash: dict[str, str] = {}      # sha256 -> intra-batch canonical sha256
+        batch_dhashes: list[tuple[str, int]] = []      # (canonical_sha256, dhash) created in this batch
+
         for sha256, prep in unique_to_extract.items():
             with self._stats_lock:
                 self._current_file = prep.canon_str
@@ -287,14 +329,35 @@ class IndexingPipeline:
                 res = self.image_extractor.extract(prep.canon_path)
                 if res.skipped_reason or res.thumbnail is None:
                     continue
-                extracted_map[sha256] = (prep, res)
+
+                # 1. Check against already-indexed DB contents
+                matched_cid = self._find_near_dup_content_id(res.dhash, known_dhashes, max_hamming)
+                if matched_cid is not None:
+                    near_dup_target_cid[sha256] = matched_cid
+                    continue
+
+                # 2. Check against earlier images in this same batch
+                matched_batch_hash: str | None = None
+                if res.dhash is not None and max_hamming >= 0:
+                    for b_hash, b_dhash in batch_dhashes:
+                        if dhash_hamming_distance(res.dhash, b_dhash) <= max_hamming:
+                            matched_batch_hash = b_hash
+                            break
+                if matched_batch_hash is not None:
+                    near_dup_target_hash[sha256] = matched_batch_hash
+                    continue
+
+                extracted_for_ai[sha256] = (prep, res)
+                if res.dhash is not None:
+                    batch_dhashes.append((sha256, res.dhash))
             except Exception as exc:
                 logger.exception("Failed extracting %s: %s", prep.canon_str, exc)
 
         with self._stats_lock:
             self._current_file = None
 
-        ordered_items = list(extracted_map.values())
+        # Run MobileCLIP ONLY on genuinely unique, non-near-duplicate images
+        ordered_items = list(extracted_for_ai.values())
         new_contents: list[NewContentPayload] = []
         if ordered_items:
             thumbs = [res.thumbnail for _, res in ordered_items if res.thumbnail is not None]
@@ -303,6 +366,7 @@ class IndexingPipeline:
                 new_contents.append(
                     NewContentPayload(
                         content_hash=prep.content_hash,
+                        dhash=res.dhash,
                         size_bytes=prep.identity.size_bytes,
                         width=res.width,
                         height=res.height,
@@ -310,12 +374,57 @@ class IndexingPipeline:
                     )
                 )
 
-        for prep, is_intra_dupe in pending_new_links:
-            if prep.content_hash not in extracted_map:
+        for prep, is_intra_exact in pending_new_links:
+            if prep.content_hash in near_dup_target_cid:
+                file_links.append(
+                    FileLinkPayload(
+                        root_id=prep.root_id,
+                        path=prep.canon_str,
+                        parent_dir=str(prep.canon_path.parent),
+                        filename=prep.canon_path.name,
+                        ext=prep.ext,
+                        size_bytes=prep.identity.size_bytes,
+                        mtime_ns=prep.identity.mtime_ns,
+                        volume_id=prep.identity.volume_id,
+                        file_index=prep.identity.file_index,
+                        content_hash=prep.content_hash,
+                        target_content_id=near_dup_target_cid[prep.content_hash],
+                    )
+                )
+                with self._stats_lock:
+                    self._processed += 1
+                    self._near_duplicates += 1
+                outcomes.append((prep.canon_path, "near_duplicate"))
+                continue
+
+            if prep.content_hash in near_dup_target_hash:
+                target_hash = near_dup_target_hash[prep.content_hash]
+                file_links.append(
+                    FileLinkPayload(
+                        root_id=prep.root_id,
+                        path=prep.canon_str,
+                        parent_dir=str(prep.canon_path.parent),
+                        filename=prep.canon_path.name,
+                        ext=prep.ext,
+                        size_bytes=prep.identity.size_bytes,
+                        mtime_ns=prep.identity.mtime_ns,
+                        volume_id=prep.identity.volume_id,
+                        file_index=prep.identity.file_index,
+                        content_hash=target_hash,
+                    )
+                )
+                with self._stats_lock:
+                    self._processed += 1
+                    self._near_duplicates += 1
+                outcomes.append((prep.canon_path, "near_duplicate"))
+                continue
+
+            if prep.content_hash not in extracted_for_ai:
                 with self._stats_lock:
                     self._skipped += 1
                 outcomes.append((prep.canon_path, "skipped"))
                 continue
+
             file_links.append(
                 FileLinkPayload(
                     root_id=prep.root_id,
@@ -332,12 +441,19 @@ class IndexingPipeline:
             )
             with self._stats_lock:
                 self._processed += 1
-                if is_intra_dupe:
+                if is_intra_exact:
                     self._deduplicated += 1
-            outcomes.append((prep.canon_path, "deduplicated" if is_intra_dupe else "indexed"))
+            outcomes.append((prep.canon_path, "deduplicated" if is_intra_exact else "indexed"))
 
         if new_contents or file_links:
             self.file_repo.commit_batch(new_contents, file_links)
+            # Refresh known_dhashes with newly committed contents for subsequent batches
+            if max_hamming >= 0 and new_contents:
+                for item in new_contents:
+                    if item.dhash is not None:
+                        cid = self.file_repo.get_content_id_by_hash(item.content_hash)
+                        if cid is not None:
+                            known_dhashes.append((cid, item.dhash))
 
         return outcomes
 
