@@ -239,6 +239,7 @@ def cmd_gui(
     from sfs.api.app import create_app
 
     url = f"http://127.0.0.1:{port}"
+    window_url = f"{url}/?v={int(time.time())}"
     console.print(f"[bold cyan]Starting NextGenFS GUI at[/bold cyan] {url} ...")
 
     def _wait_and_open() -> None:
@@ -246,7 +247,7 @@ def cmd_gui(
         while time.monotonic() < deadline:
             try:
                 with socket.create_connection(("127.0.0.1", port), timeout=0.3):
-                    _open_standalone_window(url)
+                    _open_standalone_window(window_url)
                     return
             except OSError:
                 time.sleep(0.15)
