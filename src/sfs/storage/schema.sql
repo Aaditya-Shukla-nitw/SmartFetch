@@ -55,3 +55,60 @@ CREATE TABLE IF NOT EXISTS virtual_folders (
     top_k       INTEGER NOT NULL DEFAULT 25,
     created_at  TEXT NOT NULL
 );
+
+-- ============================================================================
+-- Separate Documents & OCR Storage (isolated from Visual Image Search above)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS doc_roots (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    path        TEXT NOT NULL UNIQUE,
+    recursive   INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS doc_contents (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    content_hash    TEXT NOT NULL UNIQUE,
+    doc_type        TEXT NOT NULL,
+    page_count      INTEGER NOT NULL DEFAULT 1,
+    char_count      INTEGER NOT NULL DEFAULT 0,
+    ocr_pages       INTEGER NOT NULL DEFAULT 0,
+    full_text       TEXT NOT NULL,
+    indexed_at      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS doc_files (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    root_id         INTEGER REFERENCES doc_roots(id) ON DELETE SET NULL,
+    content_id      INTEGER NOT NULL REFERENCES doc_contents(id) ON DELETE RESTRICT,
+    path            TEXT NOT NULL UNIQUE,
+    parent_dir      TEXT NOT NULL,
+    filename        TEXT NOT NULL,
+    ext             TEXT NOT NULL,
+    size_bytes      INTEGER NOT NULL,
+    mtime_ns        INTEGER NOT NULL,
+    volume_id       INTEGER,
+    file_index      INTEGER,
+    status          TEXT NOT NULL DEFAULT 'indexed'
+);
+
+CREATE INDEX IF NOT EXISTS idx_doc_files_content ON doc_files(content_id);
+CREATE INDEX IF NOT EXISTS idx_doc_files_parent ON doc_files(parent_dir);
+
+CREATE TABLE IF NOT EXISTS doc_chunks (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    content_id      INTEGER NOT NULL REFERENCES doc_contents(id) ON DELETE CASCADE,
+    page_num        INTEGER NOT NULL DEFAULT 1,
+    chunk_index     INTEGER NOT NULL DEFAULT 0,
+    text            TEXT NOT NULL,
+    embedding_f16   BLOB NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_doc_chunks_content ON doc_chunks(content_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS doc_chunks_fts USING fts5(
+    text,
+    filename,
+    tokenize='porter unicode61'
+);

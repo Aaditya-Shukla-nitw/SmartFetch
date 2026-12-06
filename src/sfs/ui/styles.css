@@ -680,3 +680,119 @@ html, body {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
   z-index: 999;
 }
+
+
+/* --- Documents & OCR View --- */
+
+.doc-folders-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.doc-folder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.doc-folder-chip button {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 0 2px;
+}
+
+.doc-folder-chip button:hover {
+  color: #f87171;
+}
+
+.doc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.doc-card:hover {
+  background: var(--surface-2);
+}
+
+.doc-card.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.doc-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.doc-badges {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.doc-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: #c7d2fe;
+  text-transform: uppercase;
+}
+
+.doc-pill.hybrid {
+  background: rgba(52, 211, 153, 0.18);
+  color: #6ee7b7;
+}
+
+.doc-pill.keyword {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}
+
+.doc-snippet {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #d4d8e4;
+}
+
+.doc-reader-box {
+  flex: 1;
+  min-height: 220px;
+  max-height: 55vh;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+}
+
+.doc-reader-text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}

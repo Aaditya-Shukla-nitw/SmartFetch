@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from sfs.container import SfsContainer
 from sfs.core.types import IndexStatus, SearchQuery, SearchResult, VirtualFolder, WatchRoot
+from sfs.docs.types import DocDetail, DocRoot, DocSearchResult, DocStatus
 
 router = APIRouter(prefix="/api", tags=["sfs"])
 
@@ -253,3 +254,100 @@ async def delete_virtual_folder(folder_id: int, request: Request) -> dict[str, A
     if not removed:
         raise HTTPException(status_code=404, detail=f"Virtual folder {folder_id} not found")
     return {"removed": True, "folder_id": folder_id}
+
+
+# --- Separate Documents & OCR Endpoints ---
+
+class AddDocRootRequest(BaseModel):
+    path: str
+    recursive: bool = True
+    index_immediately: bool = False
+
+
+class DocSearchResponse(BaseModel):
+    query: str
+    count: int
+    results: list[DocSearchResult]
+
+
+@router.get("/docs/status", response_model=DocStatus)
+async def docs_status(request: Request) -> DocStatus:
+    return _get_container(request).doc_pipeline.get_status()
+
+
+@router.get("/docs/roots", response_model=list[DocRoot])
+async def list_doc_roots(request: Request) -> list[DocRoot]:
+    return _get_container(request).doc_root_repo.list_roots()
+
+
+@router.post("/docs/roots")
+async def add_doc_root(payload: AddDocRootRequest, request: Request) -> dict[str, Any]:
+    import threading
+
+    container = _get_container(request)
+    p = Path(payload.path)
+    if not p.is_dir():
+        raise HTTPException(status_code=400, detail=f"Directory does not exist: {payload.path}")
+    canon = container.platform.normalize_path(p)
+    root = container.doc_root_repo.add_root(canon, recursive=payload.recursive)
+
+    if payload.index_immediately:
+        summary = container.doc_pipeline.index_directory(canon, recursive=payload.recursive)
+        return {"root": root, "summary": summary}
+
+    threading.Thread(
+        target=container.doc_pipeline.index_directory,
+        kwargs={"folder": canon, "recursive": payload.recursive},
+        name="sfs-doc-index",
+        daemon=True,
+    ).start()
+    return {"root": root, "started": True}
+
+
+@router.delete("/docs/roots/{root_id}")
+async def remove_doc_root(root_id: int, request: Request) -> dict[str, Any]:
+    removed = _get_container(request).doc_root_repo.remove_root(root_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail=f"Document root {root_id} not found")
+    return {"removed": True, "root_id": root_id}
+
+
+@router.get("/docs/search", response_model=DocSearchResponse)
+async def search_docs(
+    request: Request,
+    q: str = Query(..., min_length=1),
+    limit: int = Query(default=15, ge=1, le=50),
+) -> DocSearchResponse:
+    import anyio
+
+    container = _get_container(request)
+    results = await anyio.to_thread.run_sync(
+        lambda: container.doc_search_engine.search(q, limit=limit)
+    )
+    return DocSearchResponse(query=q, count=len(results), results=results)
+
+
+@router.get("/docs/{file_id}", response_model=DocDetail)
+async def get_doc_detail(file_id: int, request: Request) -> DocDetail:
+    detail = _get_container(request).doc_repo.get_detail(file_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Document {file_id} not found")
+    return detail
+
+
+@router.post("/docs/{file_id}/open")
+async def open_doc_file(file_id: int, request: Request) -> dict[str, Any]:
+    rec = _get_container(request).doc_repo.get_file_by_id(file_id)
+    if rec is None or not Path(rec["path"]).is_file():
+        raise HTTPException(status_code=404, detail="Document not found on disk")
+    os.startfile(rec["path"])  # type: ignore[attr-defined]
+    return {"opened": rec["path"]}
+
+
+@router.post("/docs/{file_id}/reveal")
+async def reveal_doc_file(file_id: int, request: Request) -> dict[str, Any]:
+    rec = _get_container(request).doc_repo.get_file_by_id(file_id)
+    if rec is None or not Path(rec["path"]).is_file():
+        raise HTTPException(status_code=404, detail="Document not found on disk")
+    subprocess.Popen(["explorer", "/select,", rec["path"]])
+    return {"revealed": rec["path"]}

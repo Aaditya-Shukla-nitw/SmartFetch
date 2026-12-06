@@ -34,6 +34,20 @@ class Settings(BaseSettings):
     use_directml: bool = False
     onnx_enable_cpu_mem_arena: bool = False
 
+    # Document text embedding model (BGE-small-en-v1.5 INT8 ONNX — separate from photos)
+    doc_repo_id: str = "Qdrant/bge-small-en-v1.5-onnx-Q"
+    doc_dim: int = 384
+    doc_chunk_words: int = 280
+    doc_chunk_overlap: int = 40
+    doc_binary_candidate_pool: int = 100
+    doc_pdf_ocr_min_chars: int = 30
+    supported_doc_exts: set[str] = Field(
+        default_factory=lambda: {".pdf", ".docx", ".txt", ".md", ".csv"}
+    )
+    supported_ocr_image_exts: set[str] = Field(
+        default_factory=lambda: {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+    )
+
     # Indexing batching, near-duplicate skip, & two-stage binary search
     ingest_batch_size: int = 32
     low_memory_mode: bool = True

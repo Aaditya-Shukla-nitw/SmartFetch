@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from sfs.config import Settings
+from sfs.docs.embedder import OnnxBgeTextEmbedder, TextEmbedder
+from sfs.docs.extractors import OcrBackend, WinRtOcrBackend
+from sfs.docs.pipeline import DocIndexingPipeline
+from sfs.docs.repository import DocRepository, DocRootRepository
+from sfs.docs.search import DocSearchEngine
 from sfs.ingestion.pipeline import IndexingPipeline
 from sfs.models.base import VisionEmbedder
 from sfs.models.vision_clip import MobileClipVisionEmbedder
@@ -29,6 +34,8 @@ class SfsContainer:
         *,
         platform: PlatformAdapter | None = None,
         vision_embedder: VisionEmbedder | None = None,
+        text_embedder: TextEmbedder | None = None,
+        ocr_backend: OcrBackend | None = None,
         on_watcher_event: EventCallback | None = None,
     ) -> None:
         self.settings = settings or Settings()
@@ -42,11 +49,19 @@ class SfsContainer:
             use_directml=self.settings.use_directml,
             enable_cpu_mem_arena=self.settings.onnx_enable_cpu_mem_arena,
         )
+        self.text_embedder = text_embedder or OnnxBgeTextEmbedder(
+            repo_id=self.settings.doc_repo_id,
+            dim=self.settings.doc_dim,
+            cache_dir=self.settings.model_cache_dir,
+            enable_cpu_mem_arena=self.settings.onnx_enable_cpu_mem_arena,
+        )
+        self.ocr_backend = ocr_backend or WinRtOcrBackend()
 
         self.db = Database(
             self.settings.db_path,
             vision_dim=self.vision_embedder.dim,
             vision_model_id=self.vision_embedder.model_id,
+            doc_dim=self.text_embedder.dim,
         )
         self.root_repo = WatchRootRepository(self.db)
         self.file_repo = FileRepository(self.db)
@@ -80,6 +95,23 @@ class SfsContainer:
             search_repo=self.search_repo,
             vision_embedder=self.vision_embedder,
             candidate_pool=self.settings.binary_candidate_pool,
+        )
+
+        # Separate Documents & OCR subsystem
+        self.doc_root_repo = DocRootRepository(self.db)
+        self.doc_repo = DocRepository(self.db)
+        self.doc_pipeline = DocIndexingPipeline(
+            settings=self.settings,
+            platform=self.platform,
+            doc_root_repo=self.doc_root_repo,
+            doc_repo=self.doc_repo,
+            ocr_backend=self.ocr_backend,
+            text_embedder=self.text_embedder,
+        )
+        self.doc_search_engine = DocSearchEngine(
+            doc_repo=self.doc_repo,
+            text_embedder=self.text_embedder,
+            candidate_pool=self.settings.doc_binary_candidate_pool,
         )
 
     def start_background_services(self, reconcile_on_start: bool = True) -> None:

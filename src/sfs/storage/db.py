@@ -22,12 +22,16 @@ class Database:
         db_path: Path | str,
         vision_dim: int = 512,
         vision_model_id: str | None = None,
+        doc_dim: int = 384,
     ) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.vision_dim = int(vision_dim)
         if self.vision_dim % 8 != 0:
             raise ValueError(f"vision_dim must be a multiple of 8 for bit[] storage, got {self.vision_dim}")
+        self.doc_dim = int(doc_dim)
+        if self.doc_dim % 8 != 0:
+            raise ValueError(f"doc_dim must be a multiple of 8 for bit[] storage, got {self.doc_dim}")
         self.vision_model_id = vision_model_id
         self._write_lock = threading.RLock()
         self._local = threading.local()
@@ -123,12 +127,21 @@ class Database:
                 conn = self.get_conn()
 
             conn.executescript(schema_sql)
-            # 1-bit binary vector table: 64 bytes/image for 512-dim (32x smaller than float32!)
+            # 1-bit binary vector table for images: 64 bytes/image for 512-dim
             conn.execute(
                 f"""
                 CREATE VIRTUAL TABLE IF NOT EXISTS vec_image_bin USING vec0(
                     content_id  INTEGER PRIMARY KEY,
                     embedding   bit[{self.vision_dim}]
+                );
+                """
+            )
+            # 1-bit binary vector table for document chunks: 48 bytes/chunk for 384-dim
+            conn.execute(
+                f"""
+                CREATE VIRTUAL TABLE IF NOT EXISTS vec_doc_bin USING vec0(
+                    chunk_id    INTEGER PRIMARY KEY,
+                    embedding   bit[{self.doc_dim}]
                 );
                 """
             )

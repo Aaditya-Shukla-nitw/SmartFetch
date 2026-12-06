@@ -1,0 +1,207 @@
+"""Tests for the separate Documents & OCR subsystem (extractors, chunker, WinRT OCR, hybrid RRF, isolation, API)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Sequence
+
+import docx
+import httpx
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from sfs.api.app import create_app
+from sfs.config import Settings
+from sfs.container import SfsContainer
+from sfs.docs.chunker import chunk_document, clean_text
+from sfs.docs.extractors import WinRtOcrBackend, extract_document
+from sfs.docs.types import ExtractedDocument, ExtractedPage
+from tests.conftest import CountingVisionEmbedder
+
+
+class MockTextEmbedder:
+    """Fast deterministic 16-d text embedder for unit tests."""
+
+    dim = 16
+
+    def __init__(self) -> None:
+        self.unload_calls = 0
+        self._ready = True
+
+    @property
+    def is_ready(self) -> bool:
+        return self._ready
+
+    def _vec(self, text: str) -> np.ndarray:
+        t = text.lower()
+        v = np.zeros(self.dim, dtype=np.float32)
+        if any(k in t for k in ("electricity", "power", "utility", "bill", "kwh", "invoice")):
+            v[0] = 1.0
+        if any(k in t for k in ("physics", "marksheet", "semester", "cgpa", "grade", "exam")):
+            v[1] = 1.0
+        if any(k in t for k in ("flight", "boarding", "mumbai", "airline", "ticket")):
+            v[2] = 1.0
+        if float(np.linalg.norm(v)) < 1e-6:
+            v[3] = 1.0
+        return v / np.linalg.norm(v)
+
+    def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
+        return np.vstack([self._vec(t) for t in texts]).astype(np.float32)
+
+    def embed_query(self, query: str) -> np.ndarray:
+        return self._vec(query)
+
+    def unload(self) -> None:
+        self.unload_calls += 1
+
+
+def _make_doc_container(tmp_path: Path) -> SfsContainer:
+    settings = Settings(data_dir=tmp_path / "data", models_dir=tmp_path / "models")
+    return SfsContainer(
+        settings=settings,
+        vision_embedder=CountingVisionEmbedder(),
+        text_embedder=MockTextEmbedder(),
+    )
+
+
+def _create_printed_image(path: Path, lines: list[str]) -> None:
+    """Render clean high-contrast printed text onto a white PNG for real WinRT OCR testing."""
+    img = Image.new("RGB", (900, 320), color=(255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("arial.ttf", 36)
+    except OSError:
+        font = ImageFont.load_default()
+    y = 40
+    for line in lines:
+        draw.text((40, y), line, fill=(0, 0, 0), font=font)
+        y += 64
+    img.save(path)
+
+
+def test_chunker_cleans_hyphens_and_adds_context_header() -> None:
+    raw = "Monthly elec-\ntricity bill for May.\n\n\nTotal payable: INR 2450."
+    assert "electricity" in clean_text(raw)
+
+    doc = ExtractedDocument(
+        doc_type="pdf",
+        pages=[ExtractedPage(page_num=2, text=" ".join([f"word{i}" for i in range(400)]))],
+    )
+    chunks = chunk_document(doc, filename="Statement.pdf", max_words=200, overlap_words=40)
+    assert len(chunks) >= 2
+    assert chunks[0].page_num == 2
+    assert chunks[0].embed_text.startswith("[Document: Statement.pdf | Page 2]\n")
+
+
+def test_winrt_ocr_reads_printed_document_image(tmp_path: Path) -> None:
+    ocr = WinRtOcrBackend()
+    if not ocr.is_available:
+        pytest.skip("Windows WinRT OCR not available on this host")
+
+    scan_path = tmp_path / "receipt_scan.png"
+    _create_printed_image(
+        scan_path,
+        [
+            "INVOICE NUMBER INV88412",
+            "Monthly Electricity Utility Bill",
+            "Amount Due Rs 2450",
+        ],
+    )
+    extracted = extract_document(scan_path, ocr_backend=ocr)
+    assert extracted.doc_type == "image_ocr"
+    assert extracted.ocr_pages == 1
+    upper = extracted.full_text.upper()
+    assert "INVOICE" in upper
+    assert "88412" in upper or "ELECTRICITY" in upper
+
+
+def test_hybrid_search_exact_id_semantic_meaning_and_photo_isolation(
+    tmp_path: Path, sample_images_dir: dict[str, Path]
+) -> None:
+    container = _make_doc_container(tmp_path)
+    try:
+        docs_dir = tmp_path / "my_docs"
+        docs_dir.mkdir()
+
+        # 1. Plain text invoice with exact alphanumeric ID
+        (docs_dir / "bill_may.txt").write_text(
+            "Electricity Utility Statement\nInvoice Code: INV-88412\nTotal: 2450 INR\n",
+            encoding="utf-8",
+        )
+
+        # 2. Word (.docx) college marksheet
+        d = docx.Document()
+        d.add_paragraph("Semester 4 Physics Marksheet")
+        d.add_paragraph("Roll Number: CS2026-091 — Final CGPA 9.4")
+        d.save(str(docs_dir / "sem4_marksheet.docx"))
+
+        # 3. Flight ticket note
+        (docs_dir / "trip.md").write_text(
+            "# Boarding Pass\nIndiGo flight 6E-204 departing for Mumbai at 08:30.\n",
+            encoding="utf-8",
+        )
+
+        summary = container.doc_pipeline.index_directory(docs_dir)
+        assert summary["indexed"] == 3
+        assert container.doc_repo.count_files() == 3
+
+        # Isolation check: photo search index MUST still be completely empty!
+        assert container.pipeline.get_status().total_indexed_files == 0
+
+        # Exact ID lookup via FTS5 + exact-code boost
+        hits_id = container.doc_search_engine.search("INV-88412", limit=5)
+        assert len(hits_id) >= 1
+        assert hits_id[0].filename == "bill_may.txt"
+        assert "INV-88412" in hits_id[0].snippet
+
+        # Semantic meaning lookup (query uses different words: "airline ticket" -> "Boarding Pass")
+        hits_sem = container.doc_search_engine.search("airline ticket", limit=5)
+        assert len(hits_sem) >= 1
+        assert hits_sem[0].filename == "trip.md"
+
+        # Now index photos separately and confirm doc count stays untouched at 3
+        container.pipeline.index_directory(sample_images_dir["root"])
+        assert container.pipeline.get_status().total_indexed_files == 3
+        assert container.doc_repo.count_files() == 3
+    finally:
+        container.close()
+
+
+@pytest.mark.asyncio
+async def test_docs_api_endpoints_end_to_end(tmp_path: Path) -> None:
+    container = _make_doc_container(tmp_path)
+    docs_dir = tmp_path / "api_docs"
+    docs_dir.mkdir()
+    (docs_dir / "notes.txt").write_text(
+        "Semester 4 Physics Exam Notes and formula sheet.\n", encoding="utf-8"
+    )
+
+    app = create_app(container=container, start_watcher=False, reconcile_on_start=False)
+    app.state.container = container
+
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            r_add = await client.post(
+                "/api/docs/roots",
+                json={"path": str(docs_dir), "recursive": True, "index_immediately": True},
+            )
+            assert r_add.status_code == 200
+            assert r_add.json()["summary"]["indexed"] == 1
+
+            r_status = await client.get("/api/docs/status")
+            assert r_status.status_code == 200
+            assert r_status.json()["total_docs"] == 1
+
+            r_search = await client.get("/api/docs/search", params={"q": "physics exam"})
+            assert r_search.status_code == 200
+            results = r_search.json()["results"]
+            assert len(results) == 1
+            file_id = results[0]["file_id"]
+
+            r_detail = await client.get(f"/api/docs/{file_id}")
+            assert r_detail.status_code == 200
+            assert "formula sheet" in r_detail.json()["full_text"]
+    finally:
+        container.close()
