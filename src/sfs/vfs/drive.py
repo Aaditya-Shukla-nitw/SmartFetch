@@ -8,10 +8,12 @@ from pathlib import Path
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from sfs.container import SfsContainer
 from sfs.vfs.resolver import SemanticTreeResolver, VirtualEntry
+
+if TYPE_CHECKING:
+    from sfs.container import SfsContainer
 
 # Windows FILETIME epoch offset (100-nanosecond intervals between 1601-01-01 and 1970-01-01)
 _EPOCH_DIFF_100NS = 116444736000000000
