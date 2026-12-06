@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable
 
-from PySide6.QtCore import QMimeData, Qt, QUrl, Signal
+from PySide6.QtCore import QMimeData, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDrag, QDragEnterEvent, QDragLeaveEvent, QDropEvent, QPainter, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
 
@@ -138,7 +138,8 @@ class FolderDropZone(QFrame):
         folders = extract_dropped_folders(event.mimeData())
         if folders:
             event.acceptProposedAction()
-            self.folders_dropped.emit(folders)
+            # Defer signal emission so dropEvent returns immediately to Windows Explorer (never blocks OLE DoDragDrop)
+            QTimer.singleShot(0, lambda f=folders: self.folders_dropped.emit(f))
         else:
             event.ignore()
-            self.non_folder_dropped.emit()
+            QTimer.singleShot(0, self.non_folder_dropped.emit)

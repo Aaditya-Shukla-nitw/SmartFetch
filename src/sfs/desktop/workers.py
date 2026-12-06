@@ -302,3 +302,95 @@ def make_qt_reconcile_worker(container: SfsContainer):
                 self.signals.failed.emit(str(exc))
 
     return _Worker()
+
+
+def make_qt_preview_thread():
+    """Create a persistent QThread that renders PDF pages (multi-page streaming) and high-res images off-thread."""
+    import threading
+    from PySide6.QtCore import QThread, Signal
+
+    class _PreviewThread(QThread):
+        preview_ready = Signal(int, int, bytes)  # (seq_id, page_num, png_bytes)
+        preview_failed = Signal(int, str)
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._lock = threading.Lock()
+            self._event = threading.Event()
+            self._stop = False
+            self._active_seq: int = 0
+            self._pending: tuple[int, str, str, list[int], float] | None = None
+
+        def request_preview(
+            self,
+            seq_id: int,
+            kind: Literal["pdf", "image"],
+            path: str,
+            page_num: int = 1,
+            scale: float = 1.6,
+            *,
+            page_nums: list[int] | None = None,
+        ) -> None:
+            pages = list(page_nums) if page_nums else [page_num]
+            with self._lock:
+                self._active_seq = seq_id
+                self._pending = (seq_id, kind, path, pages, scale)
+            self._event.set()
+
+        def stop(self) -> None:
+            self._stop = True
+            self._event.set()
+            self.wait(2000)
+
+        def run(self) -> None:
+            import pypdfium2 as pdfium
+
+            while not self._stop:
+                self._event.wait()
+                self._event.clear()
+                while not self._stop:
+                    with self._lock:
+                        req = self._pending
+                        self._pending = None
+                    if req is None:
+                        break
+                    seq_id, kind, path, pages, scale = req
+                    try:
+                        p = Path(path)
+                        if not p.is_file():
+                            raise FileNotFoundError(f"File not found on disk: {path}")
+                        if kind == "pdf":
+                            doc = pdfium.PdfDocument(str(p))
+                            try:
+                                total = len(doc)
+                                if total == 0:
+                                    raise ValueError("PDF has 0 pages.")
+                                for pg in pages:
+                                    with self._lock:
+                                        if self._stop or self._active_seq != seq_id:
+                                            break
+                                    idx = max(0, min(pg - 1, total - 1))
+                                    page = doc[idx]
+                                    try:
+                                        bitmap = page.render(scale=scale)
+                                        try:
+                                            img = bitmap.to_pil()
+                                        finally:
+                                            bitmap.close()
+                                    finally:
+                                        page.close()
+                                    buf = io.BytesIO()
+                                    img.save(buf, format="PNG")
+                                    self.preview_ready.emit(seq_id, pg, buf.getvalue())
+                            finally:
+                                doc.close()
+                        else:
+                            raw = render_image_preview_png(p, max_size=(1400, 1400))
+                            if not raw:
+                                raise ValueError("Preview renderer produced an empty image.")
+                            self.preview_ready.emit(seq_id, 1, raw)
+                    except Exception as exc:
+                        logger.exception("Preview render failed for %s", path)
+                        self.preview_failed.emit(seq_id, str(exc))
+
+    return _PreviewThread()

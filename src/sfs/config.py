@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     doc_max_pages_per_pdf: int = 60
     doc_max_chunks_per_file: int = 80
     doc_binary_candidate_pool: int = 100
+    doc_min_semantic_similarity: float = 0.56
     doc_pdf_ocr_min_chars: int = 30
     supported_doc_exts: set[str] = Field(
         default_factory=lambda: {".pdf", ".docx", ".txt", ".md", ".csv", ".tsv", ".json", ".log"}

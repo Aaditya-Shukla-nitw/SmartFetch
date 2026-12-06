@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections import deque
 import logging
 from pathlib import Path
+import subprocess
 from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -25,7 +26,19 @@ from PySide6.QtWidgets import (
 
 from sfs.container import SfsContainer
 from sfs.desktop.drag_drop import FolderDropZone
+from sfs.desktop.theme import make_folder_icon
 from sfs.desktop.workers import make_qt_index_worker, make_qt_reconcile_worker
+
+_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+def open_folder_in_explorer(folder_path: str) -> bool:
+    """Open the given folder directly in a separate Windows File Explorer window."""
+    p = Path(folder_path)
+    if not p.is_dir():
+        return False
+    subprocess.Popen(["explorer", str(p)])
+    return True
 
 
 class FoldersView(QWidget):
@@ -122,8 +135,7 @@ class FoldersView(QWidget):
         self._photo_prog_lbl = QLabel("")
         self._photo_prog_lbl.setProperty("class", "panelProgressText")
         self._btn_pause_photos = QPushButton("Pause")
-        self._btn_pause_photos.setProperty("class", "secondaryBtn")
-        self._btn_pause_photos.setFixedHeight(24)
+        self._btn_pause_photos.setProperty("class", "rowActionBtn")
         self._btn_pause_photos.clicked.connect(self._toggle_pause_photos)
         pp_top.addWidget(self._photo_prog_lbl, 1)
         pp_top.addWidget(self._btn_pause_photos)
@@ -146,8 +158,13 @@ class FoldersView(QWidget):
         )
         p_lay.addWidget(self._photo_drop)
 
+        self._folder_icon = make_folder_icon(30)
+
         self._photo_list = QListWidget()
         self._photo_list.setProperty("class", "folderList")
+        self._photo_list.setIconSize(QSize(28, 28))
+        self._photo_list.setSpacing(3)
+        self._photo_list.itemDoubleClicked.connect(self._on_folder_double_clicked)
         p_lay.addWidget(self._photo_list, 1)
 
         p_btns = QHBoxLayout()
@@ -190,8 +207,7 @@ class FoldersView(QWidget):
         self._doc_prog_lbl = QLabel("")
         self._doc_prog_lbl.setProperty("class", "panelProgressText")
         self._btn_pause_docs = QPushButton("Pause")
-        self._btn_pause_docs.setProperty("class", "secondaryBtn")
-        self._btn_pause_docs.setFixedHeight(24)
+        self._btn_pause_docs.setProperty("class", "rowActionBtn")
         self._btn_pause_docs.clicked.connect(self._toggle_pause_docs)
         dp_top.addWidget(self._doc_prog_lbl, 1)
         dp_top.addWidget(self._btn_pause_docs)
@@ -216,6 +232,9 @@ class FoldersView(QWidget):
 
         self._doc_list = QListWidget()
         self._doc_list.setProperty("class", "folderList")
+        self._doc_list.setIconSize(QSize(28, 28))
+        self._doc_list.setSpacing(3)
+        self._doc_list.itemDoubleClicked.connect(self._on_folder_double_clicked)
         d_lay.addWidget(self._doc_list, 1)
 
         d_btns = QHBoxLayout()
@@ -266,6 +285,20 @@ class FoldersView(QWidget):
             self._progress_timer.stop()
             self.busy_changed.emit(False, "Ready")
 
+    def _make_folder_item(self, root_id: int, raw_path: str) -> QListWidgetItem:
+        p = Path(raw_path)
+        display_name = p.name or raw_path
+        item = QListWidgetItem(self._folder_icon, display_name)
+        item.setData(Qt.ItemDataRole.UserRole, root_id)
+        item.setData(_PATH_ROLE, raw_path)
+        item.setToolTip(f"{raw_path}\nDouble-click to open in File Explorer")
+        return item
+
+    def _on_folder_double_clicked(self, item: QListWidgetItem) -> None:
+        folder_path = str(item.data(_PATH_ROLE) or "")
+        if folder_path and not open_folder_in_explorer(folder_path):
+            self.show_error(f"Folder no longer exists on disk: {folder_path}")
+
     def refresh_lists(self) -> None:
         photo_roots = self.container.root_repo.list_roots()
         doc_roots = self.container.doc_root_repo.list_roots()
@@ -273,15 +306,11 @@ class FoldersView(QWidget):
 
         self._photo_list.clear()
         for r in photo_roots:
-            item = QListWidgetItem(r.path)
-            item.setData(Qt.ItemDataRole.UserRole, r.id)
-            self._photo_list.addItem(item)
+            self._photo_list.addItem(self._make_folder_item(r.id, r.path))
 
         self._doc_list.clear()
         for r in doc_roots:
-            item = QListWidgetItem(r.path)
-            item.setData(Qt.ItemDataRole.UserRole, r.id)
-            self._doc_list.addItem(item)
+            self._doc_list.addItem(self._make_folder_item(r.id, r.path))
 
         self._update_count_labels()
 
@@ -346,6 +375,20 @@ class FoldersView(QWidget):
                 f"{docs} doc{'s' if docs != 1 else ''} • {chunks} chunks"
             )
             self._doc_prog_wrap.hide()
+
+        # Keep live polling active whenever EITHER manual workers OR startup reconciliation is indexing
+        any_bg_active = (
+            self._photo_worker is not None
+            or self._doc_worker is not None
+            or self._reconcile_worker is not None
+            or bool(d_status.indexing)
+            or bool(p_status.current_file)
+            or p_status.queued > 0
+        )
+        if any_bg_active and not self._progress_timer.isActive():
+            self._progress_timer.start()
+        elif not any_bg_active and self._progress_timer.isActive():
+            self._progress_timer.stop()
 
     def _toggle_pause_photos(self) -> None:
         if self.container.pipeline.is_paused:

@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Literal
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QMouseEvent, QPixmap
+from PySide6.QtGui import QCursor, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -25,6 +27,7 @@ from PySide6.QtWidgets import (
 from sfs.container import SfsContainer
 from sfs.core.types import SearchResult
 from sfs.desktop.drag_drop import start_file_drag
+from sfs.desktop.preview_pane import PreviewPane
 from sfs.desktop.preview_popup import (
     copy_file_to_clipboard,
     open_file_default,
@@ -176,9 +179,11 @@ class _DocResultRow(_DraggableFileFrame):
             snip_lbl.setWordWrap(True)
             text_col.addWidget(snip_lbl)
 
-        lay.addLayout(text_col, 1)
+        # Quick action buttons neatly underneath the snippet so they never clip on narrow windows
+        actions_row = QHBoxLayout()
+        actions_row.setContentsMargins(0, 4, 0, 0)
+        actions_row.setSpacing(6)
 
-        # Quick action buttons
         btn_open = QPushButton("Open")
         btn_open.setProperty("class", "rowActionBtn")
         btn_open.clicked.connect(lambda: open_file_default(item.path))
@@ -192,9 +197,13 @@ class _DocResultRow(_DraggableFileFrame):
         btn_copy.setToolTip("Copy file to clipboard (paste into WhatsApp, Gmail, Explorer)")
         btn_copy.clicked.connect(lambda: (copy_file_to_clipboard(item.path), on_copied(item.filename)))
 
-        lay.addWidget(btn_open, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addWidget(btn_exp, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addWidget(btn_copy, 0, Qt.AlignmentFlag.AlignVCenter)
+        for b in (btn_open, btn_exp, btn_copy):
+            b.setMinimumWidth(b.sizeHint().width())
+            actions_row.addWidget(b)
+        actions_row.addStretch(1)
+        text_col.addLayout(actions_row)
+
+        lay.addLayout(text_col, 1)
 
 
 class _ImageResultRow(_DraggableFileFrame):
@@ -230,7 +239,9 @@ class _ImageResultRow(_DraggableFileFrame):
         meta = QLabel(" • ".join(meta_parts))
         meta.setProperty("class", "resultMeta")
         text_col.addWidget(meta)
-        lay.addLayout(text_col, 1)
+        actions_row = QHBoxLayout()
+        actions_row.setContentsMargins(0, 3, 0, 0)
+        actions_row.setSpacing(6)
 
         btn_open = QPushButton("Open")
         btn_open.setProperty("class", "rowActionBtn")
@@ -244,9 +255,12 @@ class _ImageResultRow(_DraggableFileFrame):
         btn_copy.setProperty("class", "rowActionBtn")
         btn_copy.clicked.connect(lambda: (copy_file_to_clipboard(item.path), on_copied(item.filename)))
 
-        lay.addWidget(btn_open)
-        lay.addWidget(btn_exp)
-        lay.addWidget(btn_copy)
+        for b in (btn_open, btn_exp, btn_copy):
+            b.setMinimumWidth(b.sizeHint().width())
+            actions_row.addWidget(b)
+        actions_row.addStretch(1)
+        text_col.addLayout(actions_row)
+        lay.addLayout(text_col, 1)
 
     def set_thumbnail(self, pix: QPixmap) -> None:
         scaled = pix.scaled(
@@ -430,9 +444,15 @@ class FindView(QWidget):
         self._banner.hide()
         layout.addWidget(self._banner)
 
-        # --- Strictly Separated Results Area (Docs Panel | Images Panel) ---
-        results_row = QHBoxLayout()
-        results_row.setSpacing(14)
+        # --- Strictly Separated Results Area + Collapsible Right-Side Preview Pane ---
+        self._splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._splitter.setChildrenCollapsible(False)
+        self._splitter.setHandleWidth(14)
+
+        results_host = QWidget()
+        self._results_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, results_host)
+        self._results_layout.setContentsMargins(0, 0, 6, 0)
+        self._results_layout.setSpacing(12)
 
         # Left: Documents & OCR panel
         self._docs_panel = QFrame()
@@ -452,6 +472,7 @@ class FindView(QWidget):
 
         self._docs_scroll = QScrollArea()
         self._docs_scroll.setWidgetResizable(True)
+        self._docs_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._docs_inner = QWidget()
         self._docs_list_lay = QVBoxLayout(self._docs_inner)
         self._docs_list_lay.setContentsMargins(0, 0, 4, 0)
@@ -486,9 +507,21 @@ class FindView(QWidget):
         self._images_scroll.setWidget(self._images_inner)
         i_lay.addWidget(self._images_scroll, 1)
 
-        results_row.addWidget(self._docs_panel, 1)
-        results_row.addWidget(self._images_panel, 1)
-        layout.addLayout(results_row, 1)
+        self._results_layout.addWidget(self._docs_panel, 1)
+        self._results_layout.addWidget(self._images_panel, 1)
+
+        self.preview_pane = PreviewPane(self.container)
+        self.preview_pane.file_copied.connect(self._on_file_copied)
+        self.preview_pane.closed.connect(self._sync_results_orientation)
+        self.preview_pane.hide()
+
+        self._splitter.addWidget(results_host)
+        self._splitter.addWidget(self.preview_pane)
+        self._splitter.setStretchFactor(0, 3)
+        self._splitter.setStretchFactor(1, 2)
+        layout.addWidget(self._splitter, 1)
+
+        QShortcut(QKeySequence("Escape"), self, activated=self.preview_pane.close_pane)
 
         self._sync_panel_visibility()
         self._render_empty_states()
@@ -540,6 +573,19 @@ class FindView(QWidget):
         show_images = self._mode in ("all", "images")
         self._docs_panel.setVisible(show_docs)
         self._images_panel.setVisible(show_images)
+        self._sync_results_orientation()
+
+    def _sync_results_orientation(self) -> None:
+        """Stack Docs above Images whenever PreviewPane is open alongside both panels so buttons never clip."""
+        both_visible = self._mode == "all"
+        preview_open = not self.preview_pane.isHidden()
+        direction = (
+            QBoxLayout.Direction.TopToBottom
+            if (both_visible and preview_open)
+            else QBoxLayout.Direction.LeftToRight
+        )
+        if self._results_layout.direction() != direction:
+            self._results_layout.setDirection(direction)
 
     def clear_search(self) -> None:
         self._debounce.stop()
@@ -618,6 +664,8 @@ class FindView(QWidget):
     def _on_item_selected(self, file_path: str, payload: object) -> None:
         for frame in self._selectable_frames:
             frame.set_selected(frame.file_path == file_path)
+        self.preview_pane.load_item(file_path, payload)
+        self._sync_results_orientation()
         self.item_selected.emit(file_path, payload)
 
     def _on_file_copied(self, filename: str) -> None:
@@ -714,7 +762,8 @@ class FindView(QWidget):
                 pass  # Widget already replaced by a newer search
 
     def shutdown(self) -> None:
-        """Stop background search and thumbnail threads cleanly before window destruction."""
+        """Stop background search, thumbnail, and preview threads cleanly before window destruction."""
         self._debounce.stop()
         self._search_thread.stop()
         self._thumb_thread.stop()
+        self.preview_pane.shutdown()

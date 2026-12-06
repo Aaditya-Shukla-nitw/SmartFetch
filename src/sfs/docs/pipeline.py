@@ -363,9 +363,13 @@ class DocIndexingPipeline:
                 self._total_to_index = len(to_index)
             try:
                 for idx, fpath in enumerate(to_index, start=1):
+                    if self._wait_if_paused(root_id):
+                        break
                     self._current_file = fpath.name
                     try:
                         outcome = self._index_one(fpath, root_id=root_id, force=True)
+                        if outcome == "cancelled":
+                            break
                         if outcome in summary:
                             summary[outcome] += 1
                     except Exception:
@@ -376,6 +380,9 @@ class DocIndexingPipeline:
                 self._indexing = False
                 self._current_file = None
                 self._total_to_index = 0
+                if self.is_root_cancelled(root_id):
+                    self.doc_repo.delete_files_for_root(root_id)
+                    self.doc_repo.gc_all_orphan_contents()
                 if self.settings.low_memory_mode:
                     self.text_embedder.unload()
 

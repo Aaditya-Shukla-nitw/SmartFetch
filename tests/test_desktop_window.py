@@ -74,6 +74,39 @@ def test_build_file_mime_data_creates_native_local_urls(tmp_path: Path) -> None:
     assert str(f1.resolve()) in mime.text()
 
 
+def test_folder_drop_zone_defers_signal_so_windows_explorer_never_freezes(qapp, tmp_path: Path) -> None:
+    """Regression test: dropEvent must return BEFORE folders_dropped fires so OLE DoDragDrop never deadlocks Explorer."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QDropEvent
+    from sfs.desktop.drag_drop import FolderDropZone
+
+    folder = tmp_path / "DroppedDownloads"
+    folder.mkdir()
+
+    zone = FolderDropZone("Drop here", "Hint")
+    received: list[list[str]] = []
+    zone.folders_dropped.connect(received.append)
+
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(folder))])
+    ev = QDropEvent(
+        QPointF(10, 10),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    zone.dropEvent(ev)
+
+    # Immediately after dropEvent returns, slot MUST NOT have run synchronously yet!
+    assert ev.isAccepted()
+    assert received == []
+
+    # On next event loop tick, slot fires cleanly with the dropped folder
+    qapp.processEvents()
+    assert received == [[str(folder.resolve())]]
+
+
 def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -> None:
     win = SmartVaultWindow(test_container)
     try:
@@ -123,6 +156,11 @@ def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
 
         assert fv._photo_list.count() == 1
         assert fv._doc_list.count() == 1
+        assert fv._photo_list.item(0).text() == sample_images_dir["root"].name
+        assert not fv._photo_list.item(0).icon().isNull()
+        assert fv._doc_list.item(0).text() == "sample_docs"
+        assert not fv._doc_list.item(0).icon().isNull()
+        assert str(docs_dir.resolve()).lower() in fv._doc_list.item(0).toolTip().lower()
         assert "3 photos" in fv._photo_count_lbl.text()
         assert "1 doc" in fv._doc_count_lbl.text()
         assert "1 chunks" in fv._doc_count_lbl.text()
@@ -587,4 +625,83 @@ def test_folders_view_pause_buttons_and_cancel_while_paused(
     finally:
         window_container.pipeline.resume()
         window_container.doc_pipeline.resume()
+        win.close()
+
+
+def test_double_clicking_graphical_folder_opens_windows_explorer(
+    qapp, window_container, tmp_path: Path, monkeypatch
+) -> None:
+    """Regression test: double-clicking a graphical folder item opens that folder in File Explorer."""
+    from sfs.desktop.views import folders_view as fv_mod
+
+    docs_dir = tmp_path / "MyInvoices"
+    docs_dir.mkdir()
+    (docs_dir / "bill.txt").write_text("Utility invoice 2026.", encoding="utf-8")
+    window_container.doc_pipeline.index_directory(docs_dir, recursive=True)
+
+    opened_paths: list[str] = []
+    monkeypatch.setattr(fv_mod, "open_folder_in_explorer", lambda p: (opened_paths.append(p), True)[1])
+
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        item = win.folders_view._doc_list.item(0)
+        assert item is not None
+        assert item.text() == "MyInvoices"
+        win.folders_view._on_folder_double_clicked(item)
+        assert len(opened_paths) == 1
+        assert Path(opened_paths[0]).resolve() == docs_dir.resolve()
+    finally:
+        win.close()
+
+
+def test_folders_view_auto_starts_progress_timer_for_startup_reconciliation(
+    qapp, window_container
+) -> None:
+    """Regression test: reopening app while startup reconciliation indexes docs must auto-start live polling."""
+    with window_container.doc_pipeline._lock:
+        window_container.doc_pipeline._indexing = True
+        window_container.doc_pipeline._processed = 12
+        window_container.doc_pipeline._total_to_index = 40
+        window_container.doc_pipeline._current_file = "report.pdf"
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        assert fv._progress_timer.isActive()
+        assert "12/40" in fv._doc_prog_lbl.text()
+
+        # Once startup reconciliation finishes, polling stops cleanly
+        with window_container.doc_pipeline._lock:
+            window_container.doc_pipeline._indexing = False
+            window_container.doc_pipeline._current_file = None
+            window_container.doc_pipeline._total_to_index = 0
+        fv._poll_live_progress()
+        assert not fv._progress_timer.isActive()
+    finally:
+        with window_container.doc_pipeline._lock:
+            window_container.doc_pipeline._indexing = False
+        win.close()
+
+
+def test_home_recent_searches_scroll_independently_and_collapse_prefixes(
+    qapp, window_container
+) -> None:
+    """Regression test: Recent Searches scrolls in its own strip and collapses half-typed prefixes."""
+    from PySide6.QtCore import Qt
+
+    win = SmartVaultWindow(window_container)
+    try:
+        hv = win.home_view
+        assert hv._page_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert hv._recent_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+
+        hv.record_search("computer networks auton")
+        hv.record_search("computer networks autonomous")
+        hv.record_search("computer networks autonomous systems")
+
+        assert hv._recent_queries[0] == "computer networks autonomous systems"
+        assert "computer networks auton" not in hv._recent_queries
+        assert "computer networks autonomous" not in hv._recent_queries
+    finally:
         win.close()

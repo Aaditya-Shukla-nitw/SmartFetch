@@ -456,6 +456,92 @@ QPushButton.rowActionBtn:hover {{
     border-color: {COLOR_ACCENT_BORDER};
     color: {COLOR_ACCENT};
 }}
+
+/* --- Phase 3: Embedded Visual Preview Pane --- */
+QFrame#PreviewPane {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 12px;
+}}
+QFrame#PreviewHeader {{
+    background-color: {COLOR_SURFACE};
+    border-bottom: 1px solid {COLOR_BORDER};
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+}}
+QFrame#PreviewToolbar {{
+    background-color: {COLOR_BG};
+    border-bottom: 1px solid {COLOR_BORDER};
+}}
+QScrollArea#PreviewCanvasScroll {{
+    background-color: #F3F5F8;
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 8px;
+}}
+QPlainTextEdit#PreviewTextView {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 8px;
+    color: {COLOR_TEXT};
+    font-family: "Segoe UI", Consolas, sans-serif;
+    font-size: 12.5px;
+    padding: 10px;
+}}
+QLabel#PreviewErrorBox {{
+    background-color: #FEF2F2;
+    border: 1px solid #FECACA;
+    border-radius: 8px;
+    color: #B91C1C;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 12px;
+}}
+QPushButton.previewTabBtn {{
+    background-color: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: {COLOR_TEXT_SECONDARY};
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 12px;
+}}
+QPushButton.previewTabBtn:hover {{
+    color: {COLOR_TEXT};
+}}
+QPushButton.previewTabBtn[active="true"] {{
+    border-bottom: 2px solid {COLOR_ACCENT};
+    color: {COLOR_ACCENT};
+}}
+QLabel.detailKey {{
+    color: {COLOR_TEXT_MUTED};
+    font-size: 12px;
+    font-weight: 500;
+}}
+QLabel.detailVal {{
+    color: {COLOR_TEXT};
+    font-size: 12.5px;
+    font-weight: 600;
+}}
+QSpinBox#PageSpinBox {{
+    background-color: {COLOR_BG};
+    border: 1px solid {COLOR_BORDER_STRONG};
+    border-radius: 6px;
+    color: {COLOR_TEXT};
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 4px;
+}}
+QSpinBox#PageSpinBox:focus {{
+    border-color: {COLOR_ACCENT};
+}}
+QSplitter::handle {{
+    background-color: transparent;
+    width: 14px;
+}}
+QSplitter::handle:hover {{
+    background-color: {COLOR_ACCENT_SOFT};
+    border-radius: 5px;
+}}
 QScrollArea {{
     background: transparent;
     border: none;
@@ -475,6 +561,29 @@ def make_app_icon() -> QIcon:
     p.setBrush(QColor("#FFFFFF"))
     p.drawRoundedRect(14, 24, 36, 24, 5, 5)
     p.drawRoundedRect(14, 18, 16, 9, 4, 4)
+    p.end()
+    return QIcon(pix)
+
+
+def make_folder_icon(size: int = 36) -> QIcon:
+    """Crisp Windows 11-style golden folder icon for graphical indexed folder lists."""
+    pix = QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+
+    s = float(size)
+    # Back tab (darker amber)
+    p.setBrush(QColor("#EAB308"))
+    p.drawRoundedRect(QRectF(s * 0.08, s * 0.18, s * 0.40, s * 0.20), 3.0, 3.0)
+    p.drawRoundedRect(QRectF(s * 0.08, s * 0.26, s * 0.84, s * 0.56), 4.0, 4.0)
+    # Front flap (warm golden yellow)
+    p.setBrush(QColor("#FACC15"))
+    p.drawRoundedRect(QRectF(s * 0.08, s * 0.34, s * 0.84, s * 0.48), 4.0, 4.0)
+    # Subtle top highlight on front flap
+    p.setBrush(QColor("#FEF08A"))
+    p.drawRoundedRect(QRectF(s * 0.12, s * 0.36, s * 0.76, s * 0.06), 2.0, 2.0)
     p.end()
     return QIcon(pix)
 

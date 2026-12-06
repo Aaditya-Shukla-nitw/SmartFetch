@@ -81,6 +81,8 @@ class HomeView(QWidget):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._page_scroll = scroll
         outer.addWidget(scroll)
 
         body = QWidget()
@@ -141,16 +143,25 @@ class HomeView(QWidget):
             cards_row.addWidget(card, 1)
         layout.addLayout(cards_row)
 
-        # Recent Searches
+        # Recent Searches (dedicated horizontal scroll strip so the main Home page never scrolls sideways)
         recent_wrap = QVBoxLayout()
-        recent_wrap.setSpacing(10)
+        recent_wrap.setSpacing(8)
         recent_hdr = QLabel("Recent Searches")
         recent_hdr.setObjectName("SectionHeading")
         recent_wrap.addWidget(recent_hdr)
 
-        self._chips_row = QHBoxLayout()
+        self._recent_scroll = QScrollArea()
+        self._recent_scroll.setWidgetResizable(True)
+        self._recent_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._recent_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._recent_scroll.setFixedHeight(48)
+
+        chips_host = QWidget()
+        self._chips_row = QHBoxLayout(chips_host)
+        self._chips_row.setContentsMargins(0, 2, 0, 2)
         self._chips_row.setSpacing(8)
-        recent_wrap.addLayout(self._chips_row)
+        self._recent_scroll.setWidget(chips_host)
+        recent_wrap.addWidget(self._recent_scroll)
         self._rebuild_recent_chips()
         layout.addLayout(recent_wrap)
 
@@ -172,10 +183,18 @@ class HomeView(QWidget):
         layout.addStretch(1)
 
     def record_search(self, query: str) -> None:
-        q = query.strip()
+        q = " ".join(query.strip().split())
         if not q:
             return
-        self._recent_queries = [x for x in self._recent_queries if x.lower() != q.lower()]
+        ql = q.lower()
+        # Collapse progressive typing prefixes so live debounced search doesn't spam half-typed chips
+        if self._recent_queries:
+            top_l = self._recent_queries[0].lower()
+            if ql.startswith(top_l) or top_l.startswith(ql):
+                self._recent_queries[0] = q
+                self._rebuild_recent_chips()
+                return
+        self._recent_queries = [x for x in self._recent_queries if x.lower() != ql]
         self._recent_queries.insert(0, q)
         self._recent_queries = self._recent_queries[:6]
         self._rebuild_recent_chips()
