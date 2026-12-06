@@ -10,7 +10,12 @@ from sfs.platform.base import PlatformAdapter
 from sfs.platform.windows import get_platform_adapter
 from sfs.search.engine import SearchEngine
 from sfs.storage.db import Database
-from sfs.storage.repositories import FileRepository, SearchRepository, WatchRootRepository
+from sfs.storage.repositories import (
+    FileRepository,
+    SearchRepository,
+    VirtualFolderRepository,
+    WatchRootRepository,
+)
 from sfs.watcher.monitor import FileSystemMonitor
 from sfs.watcher.reconciler import EventCallback, PathReconciler
 
@@ -46,6 +51,7 @@ class SfsContainer:
         self.root_repo = WatchRootRepository(self.db)
         self.file_repo = FileRepository(self.db)
         self.search_repo = SearchRepository(self.db)
+        self.vfolder_repo = VirtualFolderRepository(self.db)
 
         self.pipeline = IndexingPipeline(
             settings=self.settings,

@@ -46,3 +46,12 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE INDEX IF NOT EXISTS idx_files_content ON files(content_id);
 CREATE INDEX IF NOT EXISTS idx_files_ntfs ON files(volume_id, file_index);
 CREATE INDEX IF NOT EXISTS idx_files_parent ON files(parent_dir);
+
+-- Saved semantic folders exposed in GUI Collections and mounted as folders on the virtual drive (e.g. S:\Suits\)
+CREATE TABLE IF NOT EXISTS virtual_folders (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    query       TEXT NOT NULL,
+    top_k       INTEGER NOT NULL DEFAULT 25,
+    created_at  TEXT NOT NULL
+);

@@ -10,7 +10,7 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from sfs.core.types import FileRecord, WatchRoot
+from sfs.core.types import FileRecord, VirtualFolder, WatchRoot
 from sfs.storage.db import Database
 
 
@@ -121,6 +121,92 @@ class WatchRootRepository:
                 for fid in file_ids:
                     FileRepository._delete_file_in_tx(conn, fid)
             cur = conn.execute("DELETE FROM watched_roots WHERE id = ?", (root_id,))
+            return cur.rowcount > 0
+
+
+class VirtualFolderRepository:
+    r"""CRUD for saved semantic folders exposed in GUI Collections and WinFsp drive (S:\)."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    @staticmethod
+    def _clean_name(name: str) -> str:
+        cleaned = name.strip().strip("\\/")
+        # Replace characters illegal in Windows folder names
+        for ch in '<>:"/\\|?*':
+            cleaned = cleaned.replace(ch, "_")
+        if not cleaned or cleaned.startswith("_search"):
+            raise ValueError(f"Invalid virtual folder name: {name!r}")
+        return cleaned
+
+    def upsert_folder(self, name: str, query: str, top_k: int = 25) -> VirtualFolder:
+        clean = self._clean_name(name)
+        q = query.strip()
+        if not q:
+            raise ValueError("Search query cannot be empty")
+        now = _utc_now_iso()
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO virtual_folders(name, query, top_k, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET query = excluded.query, top_k = excluded.top_k
+                """,
+                (clean, q, int(top_k), now),
+            )
+            row = conn.execute(
+                "SELECT id, name, query, top_k, created_at FROM virtual_folders WHERE name = ?",
+                (clean,),
+            ).fetchone()
+        return VirtualFolder(
+            id=int(row["id"]),
+            name=row["name"],
+            query=row["query"],
+            top_k=int(row["top_k"]),
+            created_at=row["created_at"],
+        )
+
+    def list_folders(self) -> list[VirtualFolder]:
+        rows = self.db.get_conn().execute(
+            "SELECT id, name, query, top_k, created_at FROM virtual_folders ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+        return [
+            VirtualFolder(
+                id=int(r["id"]),
+                name=r["name"],
+                query=r["query"],
+                top_k=int(r["top_k"]),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def get_by_name(self, name: str) -> VirtualFolder | None:
+        row = self.db.get_conn().execute(
+            "SELECT id, name, query, top_k, created_at FROM virtual_folders WHERE lower(name) = lower(?)",
+            (name.strip(),),
+        ).fetchone()
+        if row is None:
+            return None
+        return VirtualFolder(
+            id=int(row["id"]),
+            name=row["name"],
+            query=row["query"],
+            top_k=int(row["top_k"]),
+            created_at=row["created_at"],
+        )
+
+    def delete_folder(self, folder_id: int) -> bool:
+        with self.db.transaction() as conn:
+            cur = conn.execute("DELETE FROM virtual_folders WHERE id = ?", (folder_id,))
+            return cur.rowcount > 0
+
+    def delete_by_name(self, name: str) -> bool:
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                "DELETE FROM virtual_folders WHERE lower(name) = lower(?)", (name.strip(),)
+            )
             return cur.rowcount > 0
 
 
