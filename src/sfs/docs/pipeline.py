@@ -140,7 +140,6 @@ class DocIndexingPipeline:
         }
 
         with self._lock:
-            self._cancelled_roots.discard(root_rec.id)
             self._indexing = True
             self._processed = 0
             self._total_to_index = len(files)

@@ -218,13 +218,6 @@ class SmartVaultWindow(QMainWindow):
         self._crumb_lbl.setObjectName("BreadcrumbText")
         c_lay.addWidget(self._crumb_lbl)
 
-        self._top_search = QLineEdit()
-        self._top_search.setObjectName("TopSearchInput")
-        self._top_search.setPlaceholderText("Find anything...   (Ctrl+K)")
-        self._top_search.setMaximumWidth(320)
-        self._top_search.setMinimumWidth(220)
-        self._top_search.returnPressed.connect(self._on_top_search_enter)
-
         self._status_pill = QLabel("Warming up...")
         self._status_pill.setObjectName("StatusPill")
         self._status_pill.setProperty("state", "loading")
@@ -232,7 +225,6 @@ class SmartVaultWindow(QMainWindow):
         tb_lay.addWidget(self._btn_back)
         tb_lay.addWidget(self._btn_fwd)
         tb_lay.addWidget(crumb_box, 1)
-        tb_lay.addWidget(self._top_search)
         tb_lay.addWidget(self._status_pill)
         right_col.addWidget(top_bar)
 
@@ -342,23 +334,18 @@ class SmartVaultWindow(QMainWindow):
             self.navigate_to(self._history[self._history_idx], record_history=False)
 
     def _focus_search(self) -> None:
-        self._top_search.setFocus()
-        self._top_search.selectAll()
-
-    def _on_top_search_enter(self) -> None:
-        self._on_search_requested(self._top_search.text())
+        self.navigate_to("find")
+        self.find_view.focus_input()
 
     def _on_find_query_submitted(self, query: str) -> None:
         q = query.strip()
         if q:
             self.home_view.record_search(q)
-            self._top_search.setText(q)
 
     def _on_search_requested(self, query: str) -> None:
         q = query.strip()
         if q:
             self.home_view.record_search(q)
-            self._top_search.setText(q)
         self.navigate_to("find")
         if q:
             self.find_view.set_query_and_search(q, mode="all")
