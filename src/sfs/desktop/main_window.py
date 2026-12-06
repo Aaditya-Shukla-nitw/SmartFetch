@@ -25,6 +25,7 @@ from sfs.desktop.theme import (
     make_app_icon,
     make_glyph_icon,
 )
+from sfs.desktop.views.find_view import FindView
 from sfs.desktop.views.folders_view import FoldersView
 from sfs.desktop.views.home_view import HomeView
 from sfs.desktop.workers import IdleModelManager
@@ -250,32 +251,16 @@ class SmartVaultWindow(QMainWindow):
         self.folders_view.counts_changed.connect(self.refresh_counts)
         self.folders_view.busy_changed.connect(self._on_busy_changed)
 
+        self.find_view = FindView(self.container, self.idle_manager)
+        self.find_view.query_submitted.connect(self._on_find_query_submitted)
+        self.find_view.search_busy_changed.connect(self._on_busy_changed)
+
         self._register_page("home", self.home_view)
         self._register_page("folders", self.folders_view)
-        self._register_page(
-            "find",
-            _PhasePlaceholderView(
-                "Find — Coming Next in Phase 2",
-                "Separated search for Documents & OCR and Visual Images (with List/Grid views and native Drag-OUT to any Windows app) is scheduled for Phase 2.",
-                lambda: self.navigate_to("folders"),
-            ),
-        )
-        self._register_page(
-            "docs",
-            _PhasePlaceholderView(
-                "Documents & OCR — Coming Next in Phase 2 & 3",
-                "Search PDFs, DOCX, notes, and scanned images with visual PDF page previews in Phases 2 & 3. You can already drag document folders into Indexed Folders now.",
-                lambda: self.navigate_to("folders"),
-            ),
-        )
-        self._register_page(
-            "images",
-            _PhasePlaceholderView(
-                "Images — Coming Next in Phase 2",
-                "Visual photo search grid with instant thumbnails and native Drag-OUT arrives in Phase 2. You can already drag photo folders into Indexed Folders now.",
-                lambda: self.navigate_to("folders"),
-            ),
-        )
+        self._register_page("find", self.find_view)
+        # Documents & OCR and Images share FindView configured to their strict isolated mode
+        self._page_widgets["docs"] = self.find_view
+        self._page_widgets["images"] = self.find_view
         self._register_page(
             "collections",
             _PhasePlaceholderView(
@@ -319,6 +304,16 @@ class SmartVaultWindow(QMainWindow):
 
         if key == "folders":
             self.folders_view.refresh_lists()
+        elif key == "find":
+            self.find_view.set_mode("all", trigger_search=bool(self.find_view._search_input.text().strip()))
+        elif key == "docs":
+            self.find_view.set_layout_mode("list")
+            self.find_view.set_mode("documents", trigger_search=bool(self.find_view._search_input.text().strip()))
+            self.find_view.focus_input()
+        elif key == "images":
+            self.find_view.set_layout_mode("grid")
+            self.find_view.set_mode("images", trigger_search=bool(self.find_view._search_input.text().strip()))
+            self.find_view.focus_input()
 
         for nav_key, (btn, icon_kind) in self._nav_buttons.items():
             is_active = nav_key == key
@@ -353,12 +348,22 @@ class SmartVaultWindow(QMainWindow):
     def _on_top_search_enter(self) -> None:
         self._on_search_requested(self._top_search.text())
 
+    def _on_find_query_submitted(self, query: str) -> None:
+        q = query.strip()
+        if q:
+            self.home_view.record_search(q)
+            self._top_search.setText(q)
+
     def _on_search_requested(self, query: str) -> None:
         q = query.strip()
         if q:
             self.home_view.record_search(q)
             self._top_search.setText(q)
         self.navigate_to("find")
+        if q:
+            self.find_view.set_query_and_search(q, mode="all")
+        else:
+            self.find_view.focus_input()
 
     def _on_folders_dropped_on_home(self, folders: list[str]) -> None:
         if not folders:
@@ -414,3 +419,7 @@ class SmartVaultWindow(QMainWindow):
         photos = self.container.pipeline.get_status().total_indexed_files
         docs = self.container.doc_pipeline.get_status().total_docs
         self._meter_counts.setText(f"{photos} photos • {docs} docs")
+
+    def closeEvent(self, event) -> None:
+        self.find_view.shutdown()
+        super().closeEvent(event)
