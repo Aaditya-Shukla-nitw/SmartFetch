@@ -99,7 +99,7 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
 
     settings = Settings(data_dir=data_dir) if data_dir else Settings()
     container = SfsContainer(settings=settings)
-    idle_mgr = IdleModelManager(container, idle_seconds=600.0)
+    idle_mgr = IdleModelManager(container, idle_seconds=settings.idle_unload_seconds)
 
     container.pipeline.start_worker()
     container.monitor.start()
@@ -120,35 +120,40 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
     def _startup_bg() -> None:
         from concurrent.futures import ThreadPoolExecutor
 
-        warmup_errors: list[str] = []
+        if settings.preload_models_on_startup:
+            warmup_errors: list[str] = []
 
-        def _warm_vision() -> None:
-            preload_fn = getattr(container.vision_embedder, "preload_search_model", None)
-            if callable(preload_fn):
-                try:
-                    preload_fn()
-                except Exception as exc:
-                    logger.exception("Vision model preload failed")
-                    warmup_errors.append(f"Vision model: {exc}")
+            def _warm_vision() -> None:
+                preload_fn = getattr(container.vision_embedder, "preload_search_model", None)
+                if callable(preload_fn):
+                    try:
+                        preload_fn()
+                    except Exception as exc:
+                        logger.exception("Vision model preload failed")
+                        warmup_errors.append(f"Vision model: {exc}")
 
-        def _warm_doc() -> None:
-            ensure_doc_fn = getattr(container.text_embedder, "_ensure_loaded", None)
-            if callable(ensure_doc_fn):
-                try:
-                    ensure_doc_fn()
-                except Exception as exc:
-                    logger.exception("Document text model preload failed")
-                    warmup_errors.append(f"Document model: {exc}")
+            def _warm_doc() -> None:
+                ensure_doc_fn = getattr(container.text_embedder, "_ensure_loaded", None)
+                if callable(ensure_doc_fn):
+                    try:
+                        ensure_doc_fn()
+                    except Exception as exc:
+                        logger.exception("Document text model preload failed")
+                        warmup_errors.append(f"Document model: {exc}")
 
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sfs-warmup") as pool:
-            f1 = pool.submit(_warm_vision)
-            f2 = pool.submit(_warm_doc)
-            f1.result()
-            f2.result()
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sfs-warmup") as pool:
+                f1 = pool.submit(_warm_vision)
+                f2 = pool.submit(_warm_doc)
+                f1.result()
+                f2.result()
 
-        if warmup_errors:
-            bridge.warmup_failed.emit("Model startup error — " + "; ".join(warmup_errors))
+            if warmup_errors:
+                bridge.warmup_failed.emit("Model startup error — " + "; ".join(warmup_errors))
+            else:
+                bridge.ready.emit()
         else:
+            # Lazy on-demand loading: stay Ready immediately with minimal baseline RAM;
+            # each AI model loads only when the user actually runs a Photo or Document search.
             bridge.ready.emit()
 
         rec_errors: list[str] = []
@@ -179,9 +184,9 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
 
     threading.Thread(target=_startup_bg, name="sfs-window-startup", daemon=True).start()
 
-    # 10-minute idle RAM auto-unload check
+    # Idle RAM auto-unload check (defaults to 2 minutes, checked every 30s)
     idle_timer = QTimer()
-    idle_timer.setInterval(60_000)
+    idle_timer.setInterval(30_000)
     idle_timer.timeout.connect(idle_mgr.check_and_unload)
     idle_timer.start()
 

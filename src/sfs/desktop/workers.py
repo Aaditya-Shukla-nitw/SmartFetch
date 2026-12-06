@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 from sfs.container import SfsContainer
 from sfs.core.types import SearchQuery, SearchResult
 from sfs.docs.types import DocSearchResult
+from sfs.platform.memory import release_unused_memory
 
 SearchMode = Literal["all", "documents", "images", "pdf", "ocr"]
 
@@ -80,7 +81,7 @@ def run_desktop_search(
 class IdleModelManager:
     """Keeps lightweight search encoders warm while active and unloads them after idle_seconds."""
 
-    def __init__(self, container: SfsContainer, *, idle_seconds: float = 600.0) -> None:
+    def __init__(self, container: SfsContainer, *, idle_seconds: float = 120.0) -> None:
         self.container = container
         self.idle_seconds = float(idle_seconds)
         self._last_activity = time.monotonic()
@@ -90,11 +91,28 @@ class IdleModelManager:
         self._last_activity = time.monotonic()
         self._unloaded = False
 
+    def _is_indexing_active(self) -> bool:
+        try:
+            if self.container.doc_pipeline.get_status().indexing:
+                return True
+        except Exception:
+            logger.debug("Could not inspect doc_pipeline status during idle check", exc_info=True)
+        try:
+            p_status = self.container.pipeline.get_status()
+            if p_status.queued > 0 or p_status.current_file is not None:
+                return True
+        except Exception:
+            logger.debug("Could not inspect photo pipeline status during idle check", exc_info=True)
+        return False
+
     def check_and_unload(self, *, now: float | None = None) -> bool:
         """Unload vision + text query models if idle past idle_seconds. Returns True if unloaded."""
         if self._unloaded:
             return False
         current = time.monotonic() if now is None else now
+        if self._is_indexing_active():
+            self._last_activity = current
+            return False
         if (current - self._last_activity) < self.idle_seconds:
             return False
         vis = self.container.vision_embedder
@@ -104,6 +122,7 @@ class IdleModelManager:
                 fn()
                 break
         self.container.text_embedder.unload()
+        release_unused_memory()
         self._unloaded = True
         return True
 

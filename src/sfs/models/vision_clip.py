@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 import logging
 import threading
 from pathlib import Path
@@ -10,6 +9,8 @@ from typing import Sequence
 
 import numpy as np
 from PIL import Image
+
+from sfs.platform.memory import release_unused_memory
 
 logger = logging.getLogger(__name__)
 
@@ -211,11 +212,11 @@ class MobileClipVisionEmbedder:
     def unload_image_encoder(self) -> None:
         with self._lock:
             self._vis_session = None
-        gc.collect()
+        release_unused_memory()
 
     def unload_all(self) -> None:
         """Unload both image and text ONNX sessions to minimize idle RAM."""
         with self._lock:
             self._vis_session = None
             self._txt_session = None
-        gc.collect()
+        release_unused_memory()

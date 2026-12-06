@@ -8,6 +8,8 @@ from typing import Protocol, Sequence
 
 import numpy as np
 
+from sfs.platform.memory import release_unused_memory
+
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
 
@@ -153,3 +155,4 @@ class OnnxBgeTextEmbedder:
             self._session = None
             self._tokenizer = None
             self._input_names = set()
+        release_unused_memory()
