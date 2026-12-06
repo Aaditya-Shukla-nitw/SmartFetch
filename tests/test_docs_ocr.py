@@ -26,6 +26,7 @@ class MockTextEmbedder:
     dim = 16
 
     def __init__(self) -> None:
+        self.embed_doc_calls = 0
         self.unload_calls = 0
         self._ready = True
 
@@ -47,6 +48,7 @@ class MockTextEmbedder:
         return v / np.linalg.norm(v)
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
+        self.embed_doc_calls += 1
         return np.vstack([self._vec(t) for t in texts]).astype(np.float32)
 
     def embed_query(self, query: str) -> np.ndarray:
@@ -228,5 +230,99 @@ async def test_docs_api_endpoints_end_to_end(tmp_path: Path) -> None:
             assert r_prev.status_code == 200
             assert r_prev.headers["content-type"] == "image/png"
             assert r_prev.content.startswith(b"\x89PNG")
+    finally:
+        container.close()
+
+
+def test_doc_reconcile_move_rename_delete_and_root_gc(tmp_path: Path) -> None:
+    """Moving/renaming a doc updates path with ZERO re-embedding; deleting prunes chunks/FTS/vectors."""
+    container = _make_doc_container(tmp_path)
+    embedder: MockTextEmbedder = container.text_embedder  # type: ignore[assignment]
+    try:
+        docs_dir = tmp_path / "sync_docs"
+        docs_dir.mkdir()
+        sub_dir = docs_dir / "Archive"
+        sub_dir.mkdir()
+
+        f1 = docs_dir / "may_bill.txt"
+        f1.write_text("Electricity Utility Invoice INV-99100\nAmount: 1850 INR\n", encoding="utf-8")
+        f2 = docs_dir / "temp_note.txt"
+        f2.write_text("Temporary grocery list: milk, bread, coffee.\n", encoding="utf-8")
+
+        summary = container.doc_pipeline.index_directory(docs_dir)
+        assert summary["indexed"] == 2
+        initial_embed_calls = embedder.embed_doc_calls
+        assert container.doc_repo.count_chunks() == 2
+
+        # Move + rename f1 into Archive/, and delete f2 on disk
+        moved_f1 = sub_dir / "electricity_may_archived.txt"
+        f1.rename(moved_f1)
+        f2.unlink()
+
+        rec = container.doc_pipeline.reconcile_all_roots()
+        assert rec["moved"] == 1
+        assert rec["deleted"] == 1
+        assert rec["indexed"] == 0
+        # Zero re-embedding happened for the moved/renamed document!
+        assert embedder.embed_doc_calls == initial_embed_calls
+
+        # Search still finds the moved file at its NEW path, and deleted file is completely gone
+        hits = container.doc_search_engine.search("INV-99100")
+        assert len(hits) == 1
+        assert hits[0].filename == "electricity_may_archived.txt"
+        assert container.doc_repo.count_files() == 1
+        assert container.doc_repo.count_chunks() == 1
+
+        # Removing the root garbage-collects all remaining files and chunks
+        roots = container.doc_root_repo.list_roots()
+        assert len(roots) == 1
+        assert container.doc_pipeline.remove_root(roots[0].id) is True
+        assert container.doc_repo.count_files() == 0
+        assert container.doc_repo.count_chunks() == 0
+    finally:
+        container.close()
+
+
+def test_corrupt_pdf_docx_headers_filters_and_filename_boost(tmp_path: Path) -> None:
+    """Corrupt PDFs don't crash indexing; DOCX headers, doc_type filters, and filename boost all work."""
+    container = _make_doc_container(tmp_path)
+    try:
+        docs_dir = tmp_path / "edge_docs"
+        docs_dir.mkdir()
+
+        # 1. Corrupt PDF (invalid bytes) — should fail gracefully without blocking other files
+        (docs_dir / "broken.pdf").write_bytes(b"NOT_A_REAL_PDF_FILE_12345")
+
+        # 2. DOCX with key code stored inside the document HEADER
+        d = docx.Document()
+        d.sections[0].header.paragraphs[0].text = "CONFIDENTIAL HEADER CODE: HDR-7721"
+        d.add_paragraph("Semester 4 Physics laboratory report.")
+        d.save(str(docs_dir / "physics_report.docx"))
+
+        # 3. Plain text file whose filename carries a strong hint ("aadhaar_details.txt")
+        (docs_dir / "aadhaar_details.txt").write_text(
+            "Government identity card record number 1234-5678-9012.\n", encoding="utf-8"
+        )
+
+        summary = container.doc_pipeline.index_directory(docs_dir)
+        assert summary["failed"] == 1
+        assert summary["indexed"] == 2
+
+        # Header code inside DOCX ranks #1 with hybrid match
+        hdr_hits = container.doc_search_engine.search("HDR-7721")
+        assert len(hdr_hits) >= 1
+        assert hdr_hits[0].filename == "physics_report.docx"
+        assert hdr_hits[0].match_kind == "hybrid"
+
+        # Filename match finds aadhaar_details.txt even though "aadhaar" isn't in the body text
+        fn_hits = container.doc_search_engine.search("aadhaar")
+        assert len(fn_hits) >= 1
+        assert fn_hits[0].filename == "aadhaar_details.txt"
+
+        # doc_type filter restricts results cleanly
+        docx_only = container.doc_search_engine.search("physics", doc_type="docx")
+        assert all(h.doc_type == "docx" for h in docx_only) and len(docx_only) == 1
+        pdf_only = container.doc_search_engine.search("physics", doc_type="pdf")
+        assert pdf_only == []
     finally:
         container.close()

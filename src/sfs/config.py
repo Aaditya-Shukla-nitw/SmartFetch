@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     doc_binary_candidate_pool: int = 100
     doc_pdf_ocr_min_chars: int = 30
     supported_doc_exts: set[str] = Field(
-        default_factory=lambda: {".pdf", ".docx", ".txt", ".md", ".csv"}
+        default_factory=lambda: {".pdf", ".docx", ".txt", ".md", ".csv", ".tsv", ".json", ".log"}
     )
     supported_ocr_image_exts: set[str] = Field(
         default_factory=lambda: {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}

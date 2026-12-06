@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 from sfs.docs.embedder import TextEmbedder
@@ -51,18 +52,25 @@ class DocSearchEngine:
         self.text_embedder = text_embedder
         self.candidate_pool = candidate_pool
 
-    def search(self, query: str, *, limit: int = 15) -> list[DocSearchResult]:
+    def search(
+        self,
+        query: str,
+        *,
+        limit: int = 15,
+        doc_type: str | None = None,
+        path_prefix: str | None = None,
+    ) -> list[DocSearchResult]:
         q = query.strip()
         if not q:
             return []
 
         # Lane 1: Exact & stemmed keyword matches (great for IDs, codes, names, numbers)
-        fts_hits = self.doc_repo.search_fts(q, limit=40)
+        fts_hits = self.doc_repo.search_fts(q, limit=50)
 
         # Lane 2: Semantic meaning matches (1-bit binary filter -> exact float16 cosine)
         q_vec = self.text_embedder.embed_query(q)
         vec_hits = self.doc_repo.search_vector(
-            q_vec, limit=40, candidate_pool=self.candidate_pool
+            q_vec, limit=50, candidate_pool=self.candidate_pool
         )
 
         # Combine chunk scores via Reciprocal Rank Fusion (RRF)
@@ -99,17 +107,26 @@ class DocSearchEngine:
             entry["rrf"] += 1.0 / (_RRF_K + rank)
             entry["has_vec"] = True
 
-        # Small exact-code boost when an alphanumeric token with digits appears verbatim
+        # Exact-code boost when an alphanumeric token with digits appears verbatim
         code_tokens = [
             t.lower()
             for t in re.findall(r"[A-Za-z0-9_-]{4,}", q)
             if any(ch.isdigit() for ch in t)
         ]
-        if code_tokens:
-            for entry in chunk_scores.values():
-                lower_txt = entry["text"].lower()
-                if any(tok in lower_txt for tok in code_tokens):
-                    entry["rrf"] += 0.02
+        # Multi-term coverage boost when multiple query words appear in the same chunk
+        query_words = [
+            w.lower()
+            for w in re.findall(r"[A-Za-z0-9_]+", q)
+            if len(w) >= 2 or w.isdigit()
+        ]
+        for entry in chunk_scores.values():
+            lower_txt = entry["text"].lower()
+            if code_tokens and any(tok in lower_txt for tok in code_tokens):
+                entry["rrf"] += 0.025
+            if len(query_words) >= 2:
+                matched = sum(1 for w in query_words if w in lower_txt)
+                if matched > 0:
+                    entry["rrf"] += 0.012 * (matched / len(query_words))
 
         # Group by document (content_id), keeping the single best-scoring chunk/page per doc
         best_by_content: dict[int, dict[str, Any]] = {}
@@ -119,22 +136,19 @@ class DocSearchEngine:
             if prev is None or entry["rrf"] > prev["rrf"]:
                 best_by_content[content_id] = entry
 
-        ranked_contents = sorted(
-            best_by_content.values(), key=lambda x: x["rrf"], reverse=True
-        )[: limit * 2]
-
-        if not ranked_contents:
+        if not best_by_content:
             return []
 
-        files_map = self.doc_repo.get_files_for_contents(
-            [c["content_id"] for c in ranked_contents]
-        )
+        files_map = self.doc_repo.get_files_for_contents(list(best_by_content.keys()))
+        norm_type = doc_type.strip().lower() if doc_type else None
+        norm_prefix = path_prefix.strip().lower() if path_prefix else None
 
-        results: list[DocSearchResult] = []
-        for entry in ranked_contents:
-            files = files_map.get(entry["content_id"], [])
+        scored_results: list[DocSearchResult] = []
+        for content_id, entry in best_by_content.items():
+            files = files_map.get(content_id, [])
             if not files:
                 continue
+
             if entry["has_fts"] and entry["has_vec"]:
                 match_kind = "hybrid"
             elif entry["has_fts"]:
@@ -144,7 +158,22 @@ class DocSearchEngine:
 
             snippet = _build_snippet(entry["text"], q)
             for f in files:
-                results.append(
+                if norm_type and f["doc_type"].lower() != norm_type:
+                    continue
+                if norm_prefix and not f["path"].lower().startswith(norm_prefix):
+                    continue
+                if not Path(f["path"]).is_file():
+                    continue
+
+                score = float(entry["rrf"])
+                # Filename boost: helps when a query matches the document's filename directly
+                fname_lower = f["filename"].lower()
+                if query_words:
+                    fname_hits = sum(1 for w in query_words if w in fname_lower)
+                    if fname_hits > 0:
+                        score += 0.015 * (fname_hits / len(query_words))
+
+                scored_results.append(
                     DocSearchResult(
                         file_id=int(f["file_id"]),
                         path=f["path"],
@@ -153,14 +182,13 @@ class DocSearchEngine:
                         page_num=entry["page_num"],
                         page_count=int(f["page_count"]),
                         ocr_pages=int(f["ocr_pages"]),
-                        score=round(float(entry["rrf"]), 5),
+                        score=round(score, 5),
                         match_kind=match_kind,
                         snippet=snippet,
                         size_bytes=int(f["size_bytes"]),
                         mtime_ns=int(f["mtime_ns"]),
                     )
                 )
-                if len(results) >= limit:
-                    return results
 
-        return results
+        scored_results.sort(key=lambda r: r.score, reverse=True)
+        return scored_results[:limit]

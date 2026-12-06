@@ -99,32 +99,34 @@ class OnnxBgeTextEmbedder:
     def _encode_batch(self, texts: Sequence[str], batch_size: int = 16) -> np.ndarray:
         if not texts:
             return np.zeros((0, self._dim), dtype=np.float32)
-        self._ensure_loaded()
-        assert self._tokenizer is not None and self._session is not None
 
-        all_vecs: list[np.ndarray] = []
-        for i in range(0, len(texts), batch_size):
-            batch = list(texts[i : i + batch_size])
-            encoded = self._tokenizer.encode_batch(batch)
-            input_ids = np.array([e.ids for e in encoded], dtype=np.int64)
-            attention_mask = np.array([e.attention_mask for e in encoded], dtype=np.int64)
+        with self._lock:
+            self._ensure_loaded()
+            assert self._tokenizer is not None and self._session is not None
 
-            feeds: dict[str, np.ndarray] = {
-                "input_ids": input_ids,
-                "attention_mask": attention_mask,
-            }
-            if "token_type_ids" in self._input_names:
-                feeds["token_type_ids"] = np.array([e.type_ids for e in encoded], dtype=np.int64)
+            all_vecs: list[np.ndarray] = []
+            for i in range(0, len(texts), batch_size):
+                batch = list(texts[i : i + batch_size])
+                encoded = self._tokenizer.encode_batch(batch)
+                input_ids = np.array([e.ids for e in encoded], dtype=np.int64)
+                attention_mask = np.array([e.attention_mask for e in encoded], dtype=np.int64)
 
-            outputs = self._session.run(None, feeds)
-            hidden = np.asarray(outputs[0], dtype=np.float32)
-            # BGE uses CLS token pooling (index 0) when output is 3D [batch, seq, dim]
-            pooled = hidden[:, 0, :] if hidden.ndim == 3 else hidden
-            norms = np.linalg.norm(pooled, axis=1, keepdims=True)
-            pooled = pooled / np.clip(norms, 1e-12, None)
-            all_vecs.append(pooled)
+                feeds: dict[str, np.ndarray] = {
+                    "input_ids": input_ids,
+                    "attention_mask": attention_mask,
+                }
+                if "token_type_ids" in self._input_names:
+                    feeds["token_type_ids"] = np.array([e.type_ids for e in encoded], dtype=np.int64)
 
-        return np.vstack(all_vecs).astype(np.float32)
+                outputs = self._session.run(None, feeds)
+                hidden = np.asarray(outputs[0], dtype=np.float32)
+                # BGE uses CLS token pooling (index 0) when output is 3D [batch, seq, dim]
+                pooled = hidden[:, 0, :] if hidden.ndim == 3 else hidden
+                norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+                pooled = pooled / np.clip(norms, 1e-12, None)
+                all_vecs.append(pooled)
+
+            return np.vstack(all_vecs).astype(np.float32)
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
         return self._encode_batch(texts)

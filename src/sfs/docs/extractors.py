@@ -74,8 +74,11 @@ class WinRtOcrBackend:
     def ocr_image(self, image: Image.Image) -> str:
         if not self.is_available:
             return ""
-        # Cap dimensions to WinRT OCR's safe ceiling while keeping text crisp
+        # Improve WinRT OCR accuracy on small screenshots by upscaling 2x,
+        # while capping huge images to WinRT's safe ceiling.
         img = image.convert("RGB")
+        if max(img.width, img.height) < 700:
+            img = img.resize((img.width * 2, img.height * 2), Image.Resampling.LANCZOS)
         max_dim = 2600
         if max(img.width, img.height) > max_dim:
             img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
@@ -164,11 +167,20 @@ def extract_pdf(
 
 
 def extract_docx(path: Path) -> ExtractedDocument:
-    """Extract paragraphs and tables from a Word (.docx) document."""
+    """Extract headers, paragraphs, tables, and footers from a Word (.docx) document."""
     import docx
 
     d = docx.Document(str(path))
     parts: list[str] = []
+    seen_hf: set[str] = set()
+    for section in d.sections:
+        for hf in (section.header, section.footer):
+            if hf is not None:
+                for p in hf.paragraphs:
+                    t = p.text.strip()
+                    if t and t not in seen_hf:
+                        seen_hf.add(t)
+                        parts.append(t)
     for p in d.paragraphs:
         t = p.text.strip()
         if t:
@@ -215,6 +227,6 @@ def extract_document(
         return extract_pdf(path, ocr_backend=ocr_backend, pdf_ocr_min_chars=pdf_ocr_min_chars)
     if ext == ".docx":
         return extract_docx(path)
-    if ext in {".txt", ".md", ".csv"}:
+    if ext in {".txt", ".md", ".csv", ".tsv", ".json", ".log"}:
         return extract_plain_text(path)
     return extract_ocr_image(path, ocr_backend=ocr_backend)

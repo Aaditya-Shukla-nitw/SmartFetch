@@ -212,3 +212,106 @@ class DocIndexingPipeline:
             ocr_available=self.ocr_backend.is_available,
             doc_roots=self.doc_root_repo.list_roots(),
         )
+
+    def remove_root(self, root_id: int) -> bool:
+        """Remove a document root and garbage-collect all files/chunks belonging to it."""
+        self.doc_repo.delete_files_for_root(root_id)
+        return self.doc_root_repo.remove_root(root_id)
+
+    def reconcile_all_roots(self) -> dict[str, int]:
+        """Sync offline moves, renames, edits, and deletions across all document roots."""
+        totals = {"moved": 0, "deleted": 0, "indexed": 0, "deduplicated": 0, "skipped": 0, "failed": 0}
+        for root in self.doc_root_repo.list_roots():
+            rpath = Path(root.path)
+            if not rpath.is_dir():
+                continue
+            s = self.reconcile_root(root.id, rpath, recursive=root.recursive)
+            for k in totals:
+                totals[k] += s.get(k, 0)
+        return totals
+
+    def reconcile_root(self, root_id: int, root_dir: Path, *, recursive: bool = True) -> dict[str, int]:
+        """Match moved/renamed docs via NTFS identity (zero re-OCR/re-embed) and prune deleted files."""
+        summary = {"moved": 0, "deleted": 0, "indexed": 0, "deduplicated": 0, "skipped": 0, "failed": 0}
+        db_files = self.doc_repo.list_files_by_root(root_id)
+        db_by_path = {f["path"]: f for f in db_files}
+        db_by_ntfs: dict[tuple[int, int], dict] = {}
+        for f in db_files:
+            if f["volume_id"] is not None and f["file_index"] is not None:
+                db_by_ntfs[(int(f["volume_id"]), int(f["file_index"]))] = f
+
+        disk_files = self._discover_files(root_dir, recursive=recursive)
+        seen_ids: set[int] = set()
+        to_index: list[Path] = []
+
+        for fpath in disk_files:
+            canon = self.platform.normalize_path(fpath)
+            fid = self.platform.get_file_identity(fpath)
+            if fid is None or fid.size_bytes == 0:
+                continue
+
+            existing = db_by_path.get(canon)
+            if existing is not None:
+                seen_ids.add(int(existing["id"]))
+                if existing["mtime_ns"] == fid.mtime_ns and existing["size_bytes"] == fid.size_bytes:
+                    summary["skipped"] += 1
+                else:
+                    to_index.append(fpath)
+                continue
+
+            # Check if this file was moved or renamed on the same NTFS volume
+            ntfs_key = (
+                (int(fid.volume_id), int(fid.file_index))
+                if fid.volume_id is not None and fid.file_index is not None
+                else None
+            )
+            moved_rec = db_by_ntfs.get(ntfs_key) if ntfs_key else None
+            if moved_rec is not None and int(moved_rec["id"]) not in seen_ids:
+                seen_ids.add(int(moved_rec["id"]))
+                self.doc_repo.update_file_path(
+                    file_id=int(moved_rec["id"]),
+                    new_path=canon,
+                    new_parent_dir=str(Path(canon).parent),
+                    new_filename=fpath.name,
+                    new_ext=fpath.suffix.lower(),
+                    mtime_ns=fid.mtime_ns,
+                    size_bytes=fid.size_bytes,
+                )
+                summary["moved"] += 1
+                if moved_rec["mtime_ns"] != fid.mtime_ns or moved_rec["size_bytes"] != fid.size_bytes:
+                    to_index.append(fpath)
+                continue
+
+            to_index.append(fpath)
+
+        # Delete DB entries for files no longer on disk and GC orphan chunks/vectors
+        for f in db_files:
+            if int(f["id"]) not in seen_ids:
+                if self.doc_repo.delete_file_by_id(int(f["id"])):
+                    summary["deleted"] += 1
+
+        # Index any genuinely new or modified documents
+        if to_index:
+            with self._lock:
+                self._indexing = True
+                self._processed = 0
+                self._total_to_index = len(to_index)
+            try:
+                for idx, fpath in enumerate(to_index, start=1):
+                    self._current_file = fpath.name
+                    try:
+                        outcome = self._index_one(fpath, root_id=root_id, force=True)
+                        if outcome in summary:
+                            summary[outcome] += 1
+                    except Exception:
+                        summary["failed"] += 1
+                    finally:
+                        self._processed = idx
+            finally:
+                self._indexing = False
+                self._current_file = None
+                self._total_to_index = 0
+                if self.settings.low_memory_mode:
+                    self.text_embedder.unload()
+
+        return summary
