@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import signal
 import sys
 import threading
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from sfs.config import Settings
@@ -91,17 +92,37 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
     idle_timer.timeout.connect(idle_mgr.check_and_unload)
     idle_timer.start()
 
-    # Allow clean Ctrl+C exit when launched from terminal
+    # Allow clean, immediate Ctrl+C exit when launched from Windows terminal
+    interrupted = {"flag": False}
+
+    def _handle_sigint(_signum, _frame) -> None:
+        interrupted["flag"] = True
+
+    signal.signal(signal.SIGINT, _handle_sigint)
+
+    def _poll_sigint() -> None:
+        if interrupted["flag"]:
+            window.close()
+            app.quit()
+
     sig_timer = QTimer()
-    sig_timer.setInterval(250)
-    sig_timer.timeout.connect(lambda: None)
+    sig_timer.setInterval(100)
+    sig_timer.timeout.connect(_poll_sigint)
     sig_timer.start()
-    signal.signal(signal.SIGINT, lambda *_: app.quit())
 
     window.show()
     try:
-        return app.exec()
+        code = app.exec()
     finally:
         sig_timer.stop()
         idle_timer.stop()
-        container.close()
+        QThreadPool.globalInstance().clear()
+        try:
+            container.close()
+        except Exception:
+            pass
+
+    if interrupted["flag"] or QThreadPool.globalInstance().activeThreadCount() > 0:
+        # Exit immediately even if a background C++ ONNX/PDF call is still mid-batch
+        os._exit(0 if interrupted["flag"] else code)
+    return code
