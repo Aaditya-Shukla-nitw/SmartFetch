@@ -191,7 +191,7 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
     idle_timer.start()
 
     # Allow clean, immediate Ctrl+C exit when launched from Windows terminal
-    sig_timer, interrupted, _sig_handler = install_sigint_quit(app, window, interval_ms=100)
+    sig_timer, interrupted, _sig_handler = install_sigint_quit(app, window, interval_ms=400)
 
     window.show()
     try:

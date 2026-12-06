@@ -65,6 +65,9 @@ def _create_ort_session(
     sess_opts = ort.SessionOptions()
     sess_opts.log_severity_level = 3
     sess_opts.enable_cpu_mem_arena = enable_cpu_mem_arena
+    # Stop ONNX worker threads from busy-spinning CPU cores while idle between inferences
+    sess_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    sess_opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
 
     available = ort.get_available_providers()
     if use_directml and "DmlExecutionProvider" in available:

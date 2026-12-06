@@ -267,6 +267,14 @@ class PathReconciler:
             norm_f = os.path.normcase(canon_f)
 
             if norm_f in by_path:
+                rec = by_path[norm_f]
+                try:
+                    st = fpath.stat()
+                    if st.st_mtime_ns == rec.mtime_ns and st.st_size == rec.size_bytes:
+                        summary["skipped"] = summary.get("skipped", 0) + 1
+                        continue
+                except OSError:
+                    pass
                 outcome = self.pipeline.index_file(canon_f, root_id=root_id)
                 summary[outcome] = summary.get(outcome, 0) + 1
                 continue

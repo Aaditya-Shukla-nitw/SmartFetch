@@ -106,3 +106,79 @@ def test_onnx_embedders_unload_triggers_memory_release(monkeypatch) -> None:
     assert doc._session is None
     assert doc._tokenizer is None
     assert doc_trims["count"] == 1
+
+
+def test_empty_ocr_image_is_not_re_ocred_on_startup_reconcile(tmp_path: Path) -> None:
+    """Empty-text images must be remembered so startup reconciliation never re-OCRs them."""
+    from PIL import Image
+
+    class _CountingEmptyOcr:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @property
+        def is_available(self) -> bool:
+            return True
+
+        def ocr_image(self, image: Image.Image) -> str:
+            self.calls += 1
+            return ""
+
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    (docs_dir / "notes.txt").write_text("Quarterly budget summary 2026\n", encoding="utf-8")
+    blank = Image.new("RGB", (200, 200), color=(240, 240, 240))
+    blank.save(docs_dir / "wallpaper.png", "PNG")
+
+    ocr = _CountingEmptyOcr()
+    settings = Settings(data_dir=tmp_path / "data", models_dir=tmp_path / "models")
+    container = SfsContainer(
+        settings=settings,
+        vision_embedder=CountingVisionEmbedder(),
+        text_embedder=MockTextEmbedder(),
+        ocr_backend=ocr,
+    )
+    try:
+        first = container.doc_pipeline.index_directory(docs_dir)
+        assert first["indexed"] == 1
+        assert first["empty"] == 1
+        assert ocr.calls == 1
+        # Visible doc count only counts searchable docs (char_count > 0)
+        assert container.doc_repo.count_files() == 1
+
+        # Re-opening app / startup reconcile must skip both files with ZERO re-OCR calls
+        second = container.doc_pipeline.reconcile_all_roots()
+        assert second["skipped"] == 2
+        assert second["indexed"] == 0
+        assert ocr.calls == 1
+    finally:
+        container.close()
+
+
+def test_photo_reconcile_skips_unchanged_files_without_calling_index_file(
+    tmp_path: Path, sample_images_dir: dict[str, Path], monkeypatch
+) -> None:
+    """Startup photo reconciliation should skip unchanged files via os.stat() without calling index_file."""
+    settings = Settings(data_dir=tmp_path / "data", models_dir=tmp_path / "models")
+    container = SfsContainer(
+        settings=settings,
+        vision_embedder=CountingVisionEmbedder(),
+        text_embedder=MockTextEmbedder(),
+    )
+    try:
+        first = container.pipeline.index_directory(sample_images_dir["root"])
+        assert first["indexed"] == 3
+
+        index_file_calls = {"count": 0}
+        orig_index_file = container.pipeline.index_file
+
+        def _spy_index_file(*args, **kwargs):
+            index_file_calls["count"] += 1
+            return orig_index_file(*args, **kwargs)
+
+        monkeypatch.setattr(container.pipeline, "index_file", _spy_index_file)
+        rec = container.reconciler.reconcile_all_roots()
+        assert rec["skipped"] == 3
+        assert index_file_calls["count"] == 0
+    finally:
+        container.close()

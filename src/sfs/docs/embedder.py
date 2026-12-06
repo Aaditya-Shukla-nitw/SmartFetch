@@ -103,6 +103,9 @@ class OnnxBgeTextEmbedder:
             opts = ort.SessionOptions()
             opts.enable_cpu_mem_arena = self.enable_cpu_mem_arena
             opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            # Stop ONNX worker threads from busy-spinning CPU cores while idle between inferences
+            opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
 
             session = ort.InferenceSession(
                 model_path, sess_options=opts, providers=["CPUExecutionProvider"]

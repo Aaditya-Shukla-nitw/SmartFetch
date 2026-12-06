@@ -349,7 +349,14 @@ class DocRepository:
         )
 
     def count_files(self) -> int:
-        row = self.db.get_conn().execute("SELECT COUNT(*) AS c FROM doc_files").fetchone()
+        row = self.db.get_conn().execute(
+            """
+            SELECT COUNT(*) AS c
+            FROM doc_files f
+            JOIN doc_contents c ON c.id = f.content_id
+            WHERE c.char_count > 0
+            """
+        ).fetchone()
         return int(row["c"]) if row else 0
 
     def count_chunks(self) -> int:
