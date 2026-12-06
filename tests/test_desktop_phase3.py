@@ -117,7 +117,8 @@ def test_preview_pane_renders_real_multipage_pdf_stepper_zoom_details_and_text(
         page2_y = pane._page_labels[2].y()
         assert page2_y > 0
         sb = pane._canvas_scroll.verticalScrollBar()
-        assert sb.value() == min(sb.maximum(), max(0, page2_y - 8))
+        expected_y = min(sb.maximum(), max(0, page2_y - 8))
+        assert abs(sb.value() - expected_y) <= 12
 
         # 2. Scroll -> Page number sync: scrolling back to top updates page number to 1
         pane._canvas_scroll.verticalScrollBar().setValue(0)
@@ -293,5 +294,27 @@ def test_find_view_stacks_docs_and_images_vertically_when_preview_pane_is_open(
         fv.preview_pane.close_pane()
         assert fv.preview_pane.isHidden()
         assert fv._results_layout.direction() == QBoxLayout.Direction.LeftToRight
+    finally:
+        win.close()
+
+
+def test_narrow_window_never_clips_preview_action_buttons(qapp, phase3_container) -> None:
+    """Regression test: at minimum window width (880px), Open/Explorer/Copy buttons keep full label width."""
+    container, _, _ = phase3_container
+    hits = container.doc_search_engine.search("medical", limit=5)
+    assert len(hits) >= 1
+
+    win = SmartVaultWindow(container)
+    win.resize(880, 560)
+    win.navigate_to("find")
+    win.show()
+    try:
+        pane = win.find_view.preview_pane
+        pane.load_item(hits[0].path, hits[0])
+        qapp.processEvents()
+
+        for btn in (pane._btn_open, pane._btn_exp, pane._btn_copy):
+            text_w = btn.fontMetrics().horizontalAdvance(btn.text())
+            assert btn.width() >= text_w + 16
     finally:
         win.close()

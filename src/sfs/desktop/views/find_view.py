@@ -179,9 +179,11 @@ class _DocResultRow(_DraggableFileFrame):
             snip_lbl.setWordWrap(True)
             text_col.addWidget(snip_lbl)
 
-        lay.addLayout(text_col, 1)
+        # Quick action buttons neatly underneath the snippet so they never clip on narrow windows
+        actions_row = QHBoxLayout()
+        actions_row.setContentsMargins(0, 4, 0, 0)
+        actions_row.setSpacing(6)
 
-        # Quick action buttons
         btn_open = QPushButton("Open")
         btn_open.setProperty("class", "rowActionBtn")
         btn_open.clicked.connect(lambda: open_file_default(item.path))
@@ -195,9 +197,13 @@ class _DocResultRow(_DraggableFileFrame):
         btn_copy.setToolTip("Copy file to clipboard (paste into WhatsApp, Gmail, Explorer)")
         btn_copy.clicked.connect(lambda: (copy_file_to_clipboard(item.path), on_copied(item.filename)))
 
-        lay.addWidget(btn_open, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addWidget(btn_exp, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addWidget(btn_copy, 0, Qt.AlignmentFlag.AlignVCenter)
+        for b in (btn_open, btn_exp, btn_copy):
+            b.setMinimumWidth(b.sizeHint().width())
+            actions_row.addWidget(b)
+        actions_row.addStretch(1)
+        text_col.addLayout(actions_row)
+
+        lay.addLayout(text_col, 1)
 
 
 class _ImageResultRow(_DraggableFileFrame):
@@ -233,7 +239,9 @@ class _ImageResultRow(_DraggableFileFrame):
         meta = QLabel(" • ".join(meta_parts))
         meta.setProperty("class", "resultMeta")
         text_col.addWidget(meta)
-        lay.addLayout(text_col, 1)
+        actions_row = QHBoxLayout()
+        actions_row.setContentsMargins(0, 3, 0, 0)
+        actions_row.setSpacing(6)
 
         btn_open = QPushButton("Open")
         btn_open.setProperty("class", "rowActionBtn")
@@ -247,9 +255,12 @@ class _ImageResultRow(_DraggableFileFrame):
         btn_copy.setProperty("class", "rowActionBtn")
         btn_copy.clicked.connect(lambda: (copy_file_to_clipboard(item.path), on_copied(item.filename)))
 
-        lay.addWidget(btn_open)
-        lay.addWidget(btn_exp)
-        lay.addWidget(btn_copy)
+        for b in (btn_open, btn_exp, btn_copy):
+            b.setMinimumWidth(b.sizeHint().width())
+            actions_row.addWidget(b)
+        actions_row.addStretch(1)
+        text_col.addLayout(actions_row)
+        lay.addLayout(text_col, 1)
 
     def set_thumbnail(self, pix: QPixmap) -> None:
         scaled = pix.scaled(
@@ -461,6 +472,7 @@ class FindView(QWidget):
 
         self._docs_scroll = QScrollArea()
         self._docs_scroll.setWidgetResizable(True)
+        self._docs_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._docs_inner = QWidget()
         self._docs_list_lay = QVBoxLayout(self._docs_inner)
         self._docs_list_lay.setContentsMargins(0, 0, 4, 0)

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QStackedWidget,
     QVBoxLayout,
@@ -211,28 +212,11 @@ class PreviewPane(QFrame):
         tb_lay.addWidget(self._page_spin)
         tb_lay.addWidget(self._page_total_lbl)
         tb_lay.addWidget(self._btn_next)
-        tb_lay.addSpacing(4)
+        tb_lay.addStretch(1)
         tb_lay.addWidget(self._btn_zoom_out)
         tb_lay.addWidget(self._zoom_lbl)
         tb_lay.addWidget(self._btn_zoom_in)
         tb_lay.addWidget(self._btn_fit)
-        tb_lay.addStretch(1)
-
-        btn_open = QPushButton("Open")
-        btn_open.setProperty("class", "rowActionBtn")
-        btn_open.clicked.connect(lambda: self._current_path and open_file_default(self._current_path))
-
-        btn_exp = QPushButton("Explorer")
-        btn_exp.setProperty("class", "rowActionBtn")
-        btn_exp.clicked.connect(lambda: self._current_path and reveal_in_explorer(self._current_path))
-
-        btn_copy = QPushButton("Copy")
-        btn_copy.setProperty("class", "rowActionBtn")
-        btn_copy.clicked.connect(self._copy_current)
-
-        tb_lay.addWidget(btn_open)
-        tb_lay.addWidget(btn_exp)
-        tb_lay.addWidget(btn_copy)
         root.addWidget(toolbar)
 
         # --- Tab Bar (Preview | Details | Text (OCR)) ---
@@ -328,6 +312,31 @@ class PreviewPane(QFrame):
         self._ocr_text_edit.setReadOnly(True)
         t_lay.addWidget(self._ocr_text_edit, 1)
         self._stack.addWidget(text_page)
+
+        # --- Dedicated Footer Actions (plenty of room, never clips at narrow widths) ---
+        footer = QFrame()
+        footer.setStyleSheet("border-top: 1px solid #E5E7EB;")
+        f_lay = QHBoxLayout(footer)
+        f_lay.setContentsMargins(12, 8, 12, 8)
+        f_lay.setSpacing(8)
+
+        self._btn_open = QPushButton("Open")
+        self._btn_open.setProperty("class", "primaryBtn")
+        self._btn_open.clicked.connect(lambda: self._current_path and open_file_default(self._current_path))
+
+        self._btn_exp = QPushButton("Explorer")
+        self._btn_exp.setProperty("class", "secondaryBtn")
+        self._btn_exp.clicked.connect(lambda: self._current_path and reveal_in_explorer(self._current_path))
+
+        self._btn_copy = QPushButton("Copy")
+        self._btn_copy.setProperty("class", "secondaryBtn")
+        self._btn_copy.clicked.connect(self._copy_current)
+
+        for b in (self._btn_open, self._btn_exp, self._btn_copy):
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            f_lay.addWidget(b)
+        f_lay.addStretch(1)
+        root.addWidget(footer)
 
         self._sync_toolbar_controls()
 
