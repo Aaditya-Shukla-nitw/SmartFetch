@@ -125,7 +125,7 @@ class WatchRootRepository:
 
 
 class VirtualFolderRepository:
-    r"""CRUD for saved semantic folders exposed in GUI Collections and WinFsp drive (S:\)."""
+    """CRUD for saved semantic Collections shown in the GUI."""
 
     def __init__(self, db: Database) -> None:
         self.db = db

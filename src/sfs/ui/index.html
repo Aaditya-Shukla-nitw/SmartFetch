@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NextGenFS — Semantic Image Search</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -172,26 +172,18 @@
         </div>
       </section>
 
-      <!-- VIEW 3: COLLECTIONS (SAVED SEMANTIC FOLDERS & VIRTUAL DRIVE) -->
+      <!-- VIEW 3: COLLECTIONS (SAVED SEMANTIC SEARCHES) -->
       <section class="view" id="view-collections">
         <header class="page-header">
           <div>
-            <h1>Collections &amp; Virtual Drive</h1>
-            <p class="subtitle">Pin live semantic folders here and mount them in Windows Explorer as <strong>S:\</strong>.</p>
-          </div>
-          <div class="header-actions">
-            <button class="btn-primary" id="btnMountDrive">Mount S:\ Drive</button>
-            <button class="btn-danger hidden" id="btnUnmountDrive">Unmount S:\</button>
+            <h1>Collections</h1>
+            <p class="subtitle">Save your favorite visual searches and open them anytime with one click.</p>
           </div>
         </header>
 
-        <div class="folder-add-card hidden" id="driveNoticeCard">
-          <div class="root-meta" id="driveNoticeText"></div>
-        </div>
-
         <div class="folder-add-card">
           <form id="vfolderForm" class="manual-folder-form">
-            <input id="vfNameInput" type="text" placeholder="Folder name, e.g. Suits" required />
+            <input id="vfNameInput" type="text" placeholder="Collection name, e.g. Suits" required />
             <input id="vfQueryInput" type="text" placeholder="Visual query, e.g. a guy in a suit" required />
             <select id="vfTopKSelect" class="control-group" style="background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;">
               <option value="15">Top 15</option>
@@ -203,9 +195,9 @@
         </div>
 
         <div class="roots-section">
-          <h2>Saved Semantic Folders</h2>
+          <h2>Saved Collections</h2>
           <div class="roots-list" id="vfoldersList">
-            <div class="empty-state compact">No saved collections yet. Create one above to browse it here or on <strong>S:\</strong>.</div>
+            <div class="empty-state compact">No saved collections yet. Create one above to pin a live visual search.</div>
           </div>
         </div>
       </section>
@@ -215,6 +207,6 @@
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="/static/app.js?v=3"></script>
+  <script type="module" src="/static/app.js?v=4"></script>
 </body>
 </html>

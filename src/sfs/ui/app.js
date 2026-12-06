@@ -48,10 +48,6 @@ const el = {
   vfQueryInput: document.getElementById("vfQueryInput"),
   vfTopKSelect: document.getElementById("vfTopKSelect"),
   vfoldersList: document.getElementById("vfoldersList"),
-  btnMountDrive: document.getElementById("btnMountDrive"),
-  btnUnmountDrive: document.getElementById("btnUnmountDrive"),
-  driveNoticeCard: document.getElementById("driveNoticeCard"),
-  driveNoticeText: document.getElementById("driveNoticeText"),
   toast: document.getElementById("toast"),
 };
 
@@ -429,55 +425,13 @@ el.btnReindexAll.addEventListener("click", async () => {
   }
 });
 
-// --- Collections / Virtual Folders ---
-
-async function refreshDriveStatus() {
-  try {
-    const st = await apiJson("/api/drive/status");
-    el.btnMountDrive.classList.toggle("hidden", st.mounted);
-    el.btnUnmountDrive.classList.toggle("hidden", !st.mounted);
-    if (st.mounted) {
-      el.driveNoticeCard.classList.remove("hidden");
-      el.driveNoticeText.textContent = `Mounted live at ${st.mountpoint}\\ — open in Windows Explorer to browse your Collections or ${st.mountpoint}\\_search\\<query>\\.`;
-    } else if (!st.available && st.message) {
-      el.driveNoticeCard.classList.remove("hidden");
-      el.driveNoticeText.textContent = st.message;
-    } else {
-      el.driveNoticeCard.classList.add("hidden");
-    }
-  } catch {}
-}
-
-el.btnMountDrive.addEventListener("click", async () => {
-  try {
-    const st = await apiJson("/api/drive/mount", {
-      method: "POST",
-      body: JSON.stringify({ drive: "S:", open_explorer: true }),
-    });
-    showToast(`Mounted virtual drive at ${st.mountpoint}\\`);
-    refreshDriveStatus();
-  } catch (err) {
-    showToast(err.message);
-    refreshDriveStatus();
-  }
-});
-
-el.btnUnmountDrive.addEventListener("click", async () => {
-  try {
-    await apiJson("/api/drive/unmount", { method: "POST" });
-    showToast("Unmounted virtual drive");
-    refreshDriveStatus();
-  } catch (err) {
-    showToast(`Unmount error: ${err.message}`);
-  }
-});
+// --- Saved Collections ---
 
 async function refreshVirtualFolders() {
-  refreshDriveStatus();
   try {
     const folders = await apiJson("/api/vfolders");
     if (!folders.length) {
-      el.vfoldersList.innerHTML = `<div class="empty-state compact">No saved collections yet. Create one above to browse it here or on <strong>S:\\</strong>.</div>`;
+      el.vfoldersList.innerHTML = `<div class="empty-state compact">No saved collections yet. Create one above to pin a live visual search.</div>`;
       return;
     }
     el.vfoldersList.innerHTML = "";
@@ -488,7 +442,7 @@ async function refreshVirtualFolders() {
       const info = document.createElement("div");
       const nameEl = document.createElement("div");
       nameEl.className = "root-path";
-      nameEl.textContent = `S:\\${vf.name}\\`;
+      nameEl.textContent = vf.name;
       const metaEl = document.createElement("div");
       metaEl.className = "root-meta";
       metaEl.textContent = `Query: "${vf.query}"  •  Top ${vf.top_k}`;
