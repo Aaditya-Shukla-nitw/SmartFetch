@@ -479,3 +479,112 @@ def test_docs_index_smallest_files_first_and_caps_huge_file_chunks(
     assert seen_order == ["zz_tiny.txt", "00_huge.txt"]
     # 1 chunk for tiny file + capped 5 chunks for huge file = 6 total chunks (not 20+)
     assert window_container.doc_repo.count_chunks() == 6
+
+
+def test_independent_safe_pause_and_resume_for_photos_and_docs(
+    window_container, sample_images_dir, tmp_path: Path
+) -> None:
+    """Regression test: pausing Docs parks it cleanly without blocking Photos, and Resume finishes all docs."""
+    import threading
+    import time
+
+    docs_dir = tmp_path / "pause_docs"
+    docs_dir.mkdir()
+    for i in range(5):
+        (docs_dir / f"file_{i}.txt").write_text(f"Invoice item {i} for pause/resume test.", encoding="utf-8")
+
+    paused_after_first = threading.Event()
+    processed_docs: list[int] = []
+    doc_result: dict[str, int] = {}
+
+    def _on_doc_progress(idx: int, total: int, fpath: Path, outcome: str) -> None:
+        processed_docs.append(idx)
+        if idx == 1:
+            window_container.doc_pipeline.pause()
+            paused_after_first.set()
+
+    def _run_docs() -> None:
+        doc_result.update(
+            window_container.doc_pipeline.index_directory(docs_dir, recursive=True, on_progress=_on_doc_progress)
+        )
+
+    t = threading.Thread(target=_run_docs, daemon=True)
+    t.start()
+    assert paused_after_first.wait(timeout=5.0)
+    time.sleep(0.2)
+
+    # Docs is paused at 1 file; Photos is completely unaffected and indexes immediately!
+    assert window_container.doc_pipeline.is_paused is True
+    assert window_container.pipeline.is_paused is False
+    assert len(processed_docs) == 1
+
+    photo_summary = window_container.pipeline.index_directory(sample_images_dir["root"], recursive=True)
+    assert photo_summary["indexed"] == 3
+    assert len(processed_docs) == 1  # Docs stayed safely parked while Photos ran
+
+    # Resume Docs -> finishes remaining 4 files cleanly
+    window_container.doc_pipeline.resume()
+    t.join(timeout=5.0)
+    assert not t.is_alive()
+    assert doc_result.get("indexed") == 5
+    assert window_container.doc_repo.count_files() == 5
+
+
+def test_folders_view_pause_buttons_and_cancel_while_paused(
+    qapp, window_container, tmp_path: Path
+) -> None:
+    """Regression test: Pause/Resume UI buttons toggle independently, and deleting a paused folder exits cleanly."""
+    import threading
+
+    win = SmartVaultWindow(window_container)
+    try:
+        fv = win.folders_view
+        assert fv._btn_pause_photos.text() == "Pause"
+        assert fv._btn_pause_docs.text() == "Pause"
+
+        # Pause Photos only
+        fv._btn_pause_photos.click()
+        assert window_container.pipeline.is_paused is True
+        assert window_container.doc_pipeline.is_paused is False
+        assert fv._btn_pause_photos.text() == "Resume"
+        assert fv._btn_pause_docs.text() == "Pause"
+
+        # Resume Photos, Pause Docs only
+        fv._btn_pause_photos.click()
+        fv._btn_pause_docs.click()
+        assert window_container.pipeline.is_paused is False
+        assert window_container.doc_pipeline.is_paused is True
+        assert fv._btn_pause_docs.text() == "Resume"
+
+        # Verify cancelling a paused doc folder exits immediately without deadlocking
+        docs_dir = tmp_path / "paused_cancel_docs"
+        docs_dir.mkdir()
+        (docs_dir / "a.txt").write_text("First file content.", encoding="utf-8")
+        (docs_dir / "b.txt").write_text("Second file content.", encoding="utf-8")
+
+        out: dict[str, int] = {}
+        t = threading.Thread(
+            target=lambda: out.update(window_container.doc_pipeline.index_directory(docs_dir, recursive=True)),
+            daemon=True,
+        )
+        t.start()
+
+        # Wait until root is registered, then remove it while paused
+        import time
+
+        deadline = time.monotonic() + 3.0
+        while not window_container.doc_root_repo.list_roots() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        roots = window_container.doc_root_repo.list_roots()
+        assert len(roots) == 1
+        window_container.doc_pipeline.remove_root(roots[0].id)
+
+        t.join(timeout=3.0)
+        assert not t.is_alive()
+        assert out.get("cancelled") == 1
+        assert window_container.doc_repo.count_files() == 0
+        assert window_container.doc_repo.count_chunks() == 0
+    finally:
+        window_container.pipeline.resume()
+        window_container.doc_pipeline.resume()
+        win.close()

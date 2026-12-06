@@ -111,17 +111,26 @@ class FoldersView(QWidget):
         p_hdr.addWidget(self._photo_count_lbl)
         p_lay.addLayout(p_hdr)
 
-        # Per-panel live Photo progress strip
+        # Per-panel live Photo progress strip + independent Pause/Resume
         self._photo_prog_wrap = QWidget()
         pp_lay = QVBoxLayout(self._photo_prog_wrap)
         pp_lay.setContentsMargins(0, 0, 0, 0)
         pp_lay.setSpacing(4)
+        pp_top = QHBoxLayout()
+        pp_top.setContentsMargins(0, 0, 0, 0)
+        pp_top.setSpacing(8)
         self._photo_prog_lbl = QLabel("")
         self._photo_prog_lbl.setProperty("class", "panelProgressText")
+        self._btn_pause_photos = QPushButton("Pause")
+        self._btn_pause_photos.setProperty("class", "secondaryBtn")
+        self._btn_pause_photos.setFixedHeight(24)
+        self._btn_pause_photos.clicked.connect(self._toggle_pause_photos)
+        pp_top.addWidget(self._photo_prog_lbl, 1)
+        pp_top.addWidget(self._btn_pause_photos)
         self._photo_prog_bar = QProgressBar()
         self._photo_prog_bar.setProperty("class", "panelProgressBar")
         self._photo_prog_bar.setTextVisible(False)
-        pp_lay.addWidget(self._photo_prog_lbl)
+        pp_lay.addLayout(pp_top)
         pp_lay.addWidget(self._photo_prog_bar)
         self._photo_prog_wrap.hide()
         p_lay.addWidget(self._photo_prog_wrap)
@@ -170,17 +179,26 @@ class FoldersView(QWidget):
         d_hdr.addWidget(self._doc_count_lbl)
         d_lay.addLayout(d_hdr)
 
-        # Per-panel live Document progress strip
+        # Per-panel live Document progress strip + independent Pause/Resume
         self._doc_prog_wrap = QWidget()
         dp_lay = QVBoxLayout(self._doc_prog_wrap)
         dp_lay.setContentsMargins(0, 0, 0, 0)
         dp_lay.setSpacing(4)
+        dp_top = QHBoxLayout()
+        dp_top.setContentsMargins(0, 0, 0, 0)
+        dp_top.setSpacing(8)
         self._doc_prog_lbl = QLabel("")
         self._doc_prog_lbl.setProperty("class", "panelProgressText")
+        self._btn_pause_docs = QPushButton("Pause")
+        self._btn_pause_docs.setProperty("class", "secondaryBtn")
+        self._btn_pause_docs.setFixedHeight(24)
+        self._btn_pause_docs.clicked.connect(self._toggle_pause_docs)
+        dp_top.addWidget(self._doc_prog_lbl, 1)
+        dp_top.addWidget(self._btn_pause_docs)
         self._doc_prog_bar = QProgressBar()
         self._doc_prog_bar.setProperty("class", "panelProgressBar")
         self._doc_prog_bar.setTextVisible(False)
-        dp_lay.addWidget(self._doc_prog_lbl)
+        dp_lay.addLayout(dp_top)
         dp_lay.addWidget(self._doc_prog_bar)
         self._doc_prog_wrap.hide()
         d_lay.addWidget(self._doc_prog_wrap)
@@ -272,15 +290,20 @@ class FoldersView(QWidget):
         d_status = self.container.doc_pipeline.get_status()
 
         photos = p_status.total_indexed_files
+        photo_paused = self.container.pipeline.is_paused
+        self._btn_pause_photos.setText("Resume" if photo_paused else "Pause")
         if self._photo_worker is not None or p_status.current_file or p_status.queued > 0:
             self._photo_count_lbl.setText(
                 f"{photos} photo{'s' if photos != 1 else ''} • {p_status.processed} processed"
             )
-            cur_name = Path(p_status.current_file).name if p_status.current_file else "Scanning..."
-            self._photo_prog_lbl.setText(
-                f"Indexing Photos: {cur_name} ({photos} indexed)"
-            )
-            self._photo_prog_bar.setRange(0, 0)  # Smooth indeterminate pulse while scanning photos
+            if photo_paused:
+                self._photo_prog_lbl.setText(f"Paused — Photos ({photos} indexed)")
+                self._photo_prog_bar.setRange(0, 1)
+                self._photo_prog_bar.setValue(0)
+            else:
+                cur_name = Path(p_status.current_file).name if p_status.current_file else "Scanning..."
+                self._photo_prog_lbl.setText(f"Indexing Photos: {cur_name} ({photos} indexed)")
+                self._photo_prog_bar.setRange(0, 0)  # Smooth indeterminate pulse while scanning photos
             self._photo_prog_wrap.show()
         else:
             self._photo_count_lbl.setText(f"{photos} photo{'s' if photos != 1 else ''}")
@@ -288,6 +311,8 @@ class FoldersView(QWidget):
 
         docs = d_status.total_docs
         chunks = d_status.total_chunks
+        doc_paused = self.container.doc_pipeline.is_paused
+        self._btn_pause_docs.setText("Resume" if doc_paused else "Pause")
         if self._doc_worker is not None or d_status.indexing:
             if d_status.total_to_index > 0:
                 self._doc_count_lbl.setText(
@@ -295,22 +320,46 @@ class FoldersView(QWidget):
                 )
                 self._doc_prog_bar.setRange(0, d_status.total_to_index)
                 self._doc_prog_bar.setValue(min(d_status.processed, d_status.total_to_index))
-                cur_name = Path(d_status.current_file).name if d_status.current_file else "Processing..."
-                self._doc_prog_lbl.setText(
-                    f"Indexing Docs ({d_status.processed}/{d_status.total_to_index}): {cur_name} • {chunks} chunks"
-                )
+                if doc_paused:
+                    self._doc_prog_lbl.setText(
+                        f"Paused — Docs ({d_status.processed}/{d_status.total_to_index}) • {chunks} chunks"
+                    )
+                else:
+                    cur_name = Path(d_status.current_file).name if d_status.current_file else "Processing..."
+                    self._doc_prog_lbl.setText(
+                        f"Indexing Docs ({d_status.processed}/{d_status.total_to_index}): {cur_name} • {chunks} chunks"
+                    )
             else:
                 self._doc_count_lbl.setText(
                     f"{docs} doc{'s' if docs != 1 else ''} • {chunks} chunks"
                 )
-                self._doc_prog_bar.setRange(0, 0)
-                self._doc_prog_lbl.setText("Scanning document folder...")
+                if doc_paused:
+                    self._doc_prog_bar.setRange(0, 1)
+                    self._doc_prog_bar.setValue(0)
+                    self._doc_prog_lbl.setText("Paused — Documents & OCR")
+                else:
+                    self._doc_prog_bar.setRange(0, 0)
+                    self._doc_prog_lbl.setText("Scanning document folder...")
             self._doc_prog_wrap.show()
         else:
             self._doc_count_lbl.setText(
                 f"{docs} doc{'s' if docs != 1 else ''} • {chunks} chunks"
             )
             self._doc_prog_wrap.hide()
+
+    def _toggle_pause_photos(self) -> None:
+        if self.container.pipeline.is_paused:
+            self.container.pipeline.resume()
+        else:
+            self.container.pipeline.pause()
+        self._update_count_labels()
+
+    def _toggle_pause_docs(self) -> None:
+        if self.container.doc_pipeline.is_paused:
+            self.container.doc_pipeline.resume()
+        else:
+            self.container.doc_pipeline.pause()
+        self._update_count_labels()
 
     def _poll_live_progress(self) -> None:
         # Refresh folder lists automatically as soon as a newly started worker registers its root

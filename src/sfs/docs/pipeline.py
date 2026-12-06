@@ -52,6 +52,26 @@ class DocIndexingPipeline:
         self._processed = 0
         self._total_to_index = 0
         self._cancelled_roots: set[int] = set()
+        self._pause_event = threading.Event()
+        self._pause_event.set()  # Set = running, Clear = paused
+
+    @property
+    def is_paused(self) -> bool:
+        return not self._pause_event.is_set()
+
+    def pause(self) -> None:
+        self._pause_event.clear()
+
+    def resume(self) -> None:
+        self._pause_event.set()
+
+    def _wait_if_paused(self, root_id: int | None) -> bool:
+        """Block cleanly at 0% CPU while paused; return True if cancelled while waiting."""
+        while not self._pause_event.is_set():
+            if self.is_root_cancelled(root_id):
+                return True
+            self._pause_event.wait(timeout=0.1)
+        return self.is_root_cancelled(root_id)
 
     def cancel_root(self, root_id: int) -> None:
         with self._lock:
@@ -128,7 +148,7 @@ class DocIndexingPipeline:
 
         try:
             for idx, fpath in enumerate(files, start=1):
-                if self.is_root_cancelled(root_rec.id):
+                if self._wait_if_paused(root_rec.id):
                     summary["cancelled"] = 1
                     break
                 self._current_file = fpath.name
