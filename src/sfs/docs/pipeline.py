@@ -8,6 +8,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
+
 from sfs.config import Settings
 from sfs.docs.chunker import chunk_document
 from sfs.docs.embedder import TextEmbedder
@@ -223,6 +225,32 @@ class DocIndexingPipeline:
             overlap_words=self.settings.doc_chunk_overlap,
         )
         if not chunks:
+            # Record an empty-content placeholder (0 chunks, 0 vectors) so future startup
+            # reconciliations see (mtime_ns, size_bytes) matched and never re-OCR this file.
+            if self.is_root_cancelled(root_id):
+                return "cancelled"
+            empty_cid = self.doc_repo.insert_content_and_chunks(
+                content_hash=content_hash,
+                doc_type=extracted.doc_type,
+                page_count=extracted.page_count,
+                ocr_pages=extracted.ocr_pages,
+                full_text="",
+                filename=fpath.name,
+                chunks=[],
+                embeddings=np.zeros((0, self.text_embedder.dim), dtype=np.float32),
+            )
+            self.doc_repo.upsert_file(
+                root_id=root_id,
+                content_id=empty_cid,
+                path=canon,
+                parent_dir=str(Path(canon).parent),
+                filename=fpath.name,
+                ext=fpath.suffix.lower(),
+                size_bytes=fid.size_bytes,
+                mtime_ns=fid.mtime_ns,
+                volume_id=fid.volume_id,
+                file_index=fid.file_index,
+            )
             return "empty"
         max_chunks = int(self.settings.doc_max_chunks_per_file)
         if max_chunks > 0 and len(chunks) > max_chunks:
@@ -311,17 +339,23 @@ class DocIndexingPipeline:
 
         for fpath in disk_files:
             canon = self.platform.normalize_path(fpath)
-            fid = self.platform.get_file_identity(fpath)
-            if fid is None or fid.size_bytes == 0:
-                continue
-
             existing = db_by_path.get(canon)
             if existing is not None:
+                try:
+                    st = fpath.stat()
+                except OSError:
+                    continue
+                if st.st_size == 0:
+                    continue
                 seen_ids.add(int(existing["id"]))
-                if existing["mtime_ns"] == fid.mtime_ns and existing["size_bytes"] == fid.size_bytes:
+                if existing["mtime_ns"] == st.st_mtime_ns and existing["size_bytes"] == st.st_size:
                     summary["skipped"] += 1
                 else:
                     to_index.append(fpath)
+                continue
+
+            fid = self.platform.get_file_identity(fpath)
+            if fid is None or fid.size_bytes == 0:
                 continue
 
             # Check if this file was moved or renamed on the same NTFS volume

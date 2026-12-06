@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     # Indexing batching, near-duplicate skip, & two-stage binary search
     ingest_batch_size: int = 32
     low_memory_mode: bool = True
+    preload_models_on_startup: bool = False
+    idle_unload_seconds: float = 120.0
     near_dup_max_hamming: int = 4
     binary_candidate_pool: int = 150
 
