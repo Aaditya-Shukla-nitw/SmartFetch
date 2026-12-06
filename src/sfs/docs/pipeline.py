@@ -50,6 +50,7 @@ class DocIndexingPipeline:
         self._indexing = False
         self._current_file: str | None = None
         self._processed = 0
+        self._total_to_index = 0
 
     @property
     def all_supported_exts(self) -> set[str]:
@@ -102,6 +103,7 @@ class DocIndexingPipeline:
         with self._lock:
             self._indexing = True
             self._processed = 0
+            self._total_to_index = len(files)
             self._current_file = None
 
         try:
@@ -121,6 +123,7 @@ class DocIndexingPipeline:
         finally:
             self._indexing = False
             self._current_file = None
+            self._total_to_index = 0
             if self.settings.low_memory_mode:
                 self.text_embedder.unload()
 
@@ -202,6 +205,7 @@ class DocIndexingPipeline:
             indexing=self._indexing,
             current_file=self._current_file,
             processed=self._processed,
+            total_to_index=self._total_to_index,
             total_docs=self.doc_repo.count_files(),
             total_chunks=self.doc_repo.count_chunks(),
             embedder_ready=self.text_embedder.is_ready,

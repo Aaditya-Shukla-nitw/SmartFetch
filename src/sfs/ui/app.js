@@ -51,6 +51,11 @@ const el = {
   docSearchForm: document.getElementById("docSearchForm"),
   docSearchInput: document.getElementById("docSearchInput"),
   docStatusSummary: document.getElementById("docStatusSummary"),
+  docMetricDocs: document.getElementById("docMetricDocs"),
+  docMetricChunks: document.getElementById("docMetricChunks"),
+  docMetricOcr: document.getElementById("docMetricOcr"),
+  docStateDot: document.getElementById("docStateDot"),
+  docStateText: document.getElementById("docStateText"),
   btnAddDocFolder: document.getElementById("btnAddDocFolder"),
   docFoldersBar: document.getElementById("docFoldersBar"),
   docEmptyState: document.getElementById("docEmptyState"),
@@ -144,7 +149,9 @@ async function refreshStatusAndRoots() {
       el.statusDot.className = "status-dot idle";
       el.statusTitle.textContent = "Search Ready";
     }
-    el.statusMeta.textContent = `${status.total_indexed_files} images (${status.total_unique_contents} unique)`;
+    const imgCount = status.total_indexed_files;
+    state.lastImageCount = imgCount;
+    updateSidebarMeta();
 
     if (!searchReady && !el.searchSummary.textContent) {
       el.searchSummary.textContent = "Warming up search model...";
@@ -521,31 +528,48 @@ el.vfolderForm.addEventListener("submit", async (e) => {
 });
 
 // Initial load
-refreshStatusAndRoots();
-
-// --- Separate Documents & OCR Workspace ---
-
 const docState = {
   results: [],
   selectedIndex: -1,
   pollTimer: null,
+  totalDocs: 0,
 };
+
+function updateSidebarMeta() {
+  const imgs = state.lastImageCount ?? 0;
+  const docs = docState.totalDocs ?? 0;
+  el.statusMeta.textContent = `${imgs} images • ${docs} docs`;
+}
+
+refreshStatusAndRoots();
+refreshDocsStatus();
+
+// --- Separate Documents & OCR Workspace ---
 
 async function refreshDocsStatus() {
   try {
     const st = await apiJson("/api/docs/status");
-    const ocrLabel = st.ocr_available ? "WinRT OCR ready" : "OCR unavailable";
+    docState.totalDocs = st.total_docs || 0;
+    updateSidebarMeta();
+
+    el.docMetricDocs.textContent = String(st.total_docs || 0);
+    el.docMetricChunks.textContent = String(st.total_chunks || 0);
+    el.docMetricOcr.textContent = st.ocr_available ? "WinRT OCR" : "Unavailable";
+
     if (st.indexing) {
-      el.docStatusSummary.textContent = `Indexing documents (${st.processed} done): ${st.current_file || "..."}`;
+      el.docStateDot.className = "status-dot busy";
+      const progress = st.total_to_index ? `${st.processed}/${st.total_to_index}` : `${st.processed}`;
+      el.docStateText.textContent = `Indexing ${progress}: ${st.current_file || "..."}`;
       if (!docState.pollTimer) {
-        docState.pollTimer = setInterval(refreshDocsStatus, 1500);
+        docState.pollTimer = setInterval(refreshDocsStatus, 1000);
       }
     } else {
       if (docState.pollTimer) {
         clearInterval(docState.pollTimer);
         docState.pollTimer = null;
       }
-      el.docStatusSummary.textContent = `${st.total_docs} docs (${st.total_chunks} chunks) • ${ocrLabel}`;
+      el.docStateDot.className = "status-dot idle";
+      el.docStateText.textContent = st.total_docs > 0 ? "Ready to Search" : "No Docs Yet";
     }
 
     const roots = st.doc_roots || [];

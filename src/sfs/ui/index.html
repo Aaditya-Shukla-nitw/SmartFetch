@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NextGenFS — Semantic Image Search</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
   <div class="app-shell">
@@ -204,6 +204,29 @@
       <!-- VIEW 4: DOCUMENTS & OCR (COMPLETELY SEPARATE FROM PHOTO SEARCH) -->
       <section class="view" id="view-docs">
         <header class="search-header">
+          <div class="doc-metrics-bar">
+            <div class="doc-metric-card">
+              <span class="doc-metric-label">Indexed Docs</span>
+              <span class="doc-metric-value" id="docMetricDocs">0</span>
+            </div>
+            <div class="doc-metric-card">
+              <span class="doc-metric-label">Searchable Chunks</span>
+              <span class="doc-metric-value" id="docMetricChunks">0</span>
+            </div>
+            <div class="doc-metric-card">
+              <span class="doc-metric-label">OCR Engine</span>
+              <span class="doc-metric-value small" id="docMetricOcr">Checking...</span>
+            </div>
+            <div class="doc-metric-card status">
+              <span class="doc-metric-label">Status</span>
+              <span class="doc-metric-status" id="docMetricState">
+                <span class="status-dot idle" id="docStateDot"></span>
+                <span id="docStateText">Ready</span>
+              </span>
+            </div>
+            <button class="btn-primary" id="btnAddDocFolder" type="button" style="margin-left:auto;">+ Add Doc Folder</button>
+          </div>
+
           <form class="search-bar" id="docSearchForm">
             <span class="search-bar-icon">📄</span>
             <input
@@ -216,10 +239,7 @@
           </form>
 
           <div class="search-controls">
-            <span class="search-summary" id="docStatusSummary">Loading documents...</span>
-            <div style="display:flex; gap:8px; align-items:center;">
-              <button class="btn-secondary" id="btnAddDocFolder" type="button">+ Add Doc Folder</button>
-            </div>
+            <span class="search-summary" id="docStatusSummary">Type an exact code or plain-English query to search your documents.</span>
           </div>
 
           <div class="doc-folders-bar hidden" id="docFoldersBar"></div>
@@ -272,6 +292,6 @@
   <!-- Toast notification -->
   <div class="toast hidden" id="toast"></div>
 
-  <script type="module" src="/static/app.js?v=5"></script>
+  <script type="module" src="/static/app.js?v=6"></script>
 </body>
 </html>
