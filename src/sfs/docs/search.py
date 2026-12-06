@@ -47,10 +47,12 @@ class DocSearchEngine:
         doc_repo: DocRepository,
         text_embedder: TextEmbedder,
         candidate_pool: int = 100,
+        min_semantic_similarity: float = 0.56,
     ) -> None:
         self.doc_repo = doc_repo
         self.text_embedder = text_embedder
         self.candidate_pool = candidate_pool
+        self.min_semantic_similarity = float(min_semantic_similarity)
 
     def search(
         self,
@@ -93,6 +95,10 @@ class DocSearchEngine:
 
         for rank, row in enumerate(vec_hits, start=1):
             cid = int(row["chunk_id"])
+            sim = float(row.get("similarity", 0.0))
+            # Filter out weak semantic-only hits (unrelated docs/posters) while always keeping FTS keyword matches
+            if cid not in chunk_scores and sim < self.min_semantic_similarity:
+                continue
             entry = chunk_scores.setdefault(
                 cid,
                 {

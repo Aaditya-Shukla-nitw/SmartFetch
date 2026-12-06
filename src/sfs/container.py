@@ -112,6 +112,7 @@ class SfsContainer:
             doc_repo=self.doc_repo,
             text_embedder=self.text_embedder,
             candidate_pool=self.settings.doc_binary_candidate_pool,
+            min_semantic_similarity=self.settings.doc_min_semantic_similarity,
         )
 
     def start_background_services(self, reconcile_on_start: bool = True) -> None:

@@ -256,3 +256,11 @@ def test_preview_pane_header_drag_out_emits_real_local_file_url(
     finally:
         win.close()
         assert not win.find_view.preview_pane._preview_thread.isRunning()
+
+
+def test_unrelated_low_similarity_ocr_docs_are_filtered_out(phase3_container) -> None:
+    """Regression test: unrelated OCR/PDF docs with low vector similarity and no keyword match return 0 results."""
+    container, _, _ = phase3_container
+    # Only a medical form is indexed; searching for an unrelated query must return 0 hits
+    hits = container.doc_search_engine.search("flight ticket boarding pass", limit=10)
+    assert hits == []
