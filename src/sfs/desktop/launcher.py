@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from qframelesswindow import AcrylicWindow
 
 from sfs.container import SfsContainer
 from sfs.core.types import SearchResult
@@ -25,7 +26,6 @@ from sfs.desktop.preview_popup import (
     open_file_default,
     reveal_in_explorer,
 )
-from sfs.desktop.win_glass import apply_win11_acrylic
 from sfs.desktop.workers import (
     IdleModelManager,
     SearchBundle,
@@ -35,25 +35,50 @@ from sfs.desktop.workers import (
 )
 from sfs.docs.types import DocSearchResult
 
-_COLLAPSED_SIZE = QSize(700, 68)
-_EXPANDED_SIZE = QSize(940, 548)
+_COLLAPSED_SIZE = QSize(720, 68)
+_EXPANDED_SIZE = QSize(940, 552)
 
 _LAUNCHER_QSS = """
+QuickLauncherWindow, AcrylicWindow {
+    background: transparent;
+}
 QWidget {
     font-family: "Segoe UI", sans-serif;
+    background: transparent;
 }
 #GlassCard {
-    background-color: rgba(248, 247, 255, 130);
-    border: 1.5px solid rgba(255, 255, 255, 195);
-    border-radius: 20px;
+    background-color: rgba(250, 248, 255, 38);
+    border: 1px solid rgba(255, 255, 255, 160);
+    border-radius: 14px;
 }
 QLineEdit#SearchInput {
     background: transparent;
     border: none;
-    color: #181729;
+    color: #141324;
     font-size: 16px;
     font-weight: 500;
     selection-background-color: #DCD6FF;
+}
+QLabel#ReadyPill {
+    border-radius: 9px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 9px;
+}
+QLabel#ReadyPill[state="loading"] {
+    background-color: rgba(254, 243, 199, 215);
+    border: 1px solid rgba(245, 158, 11, 140);
+    color: #92400E;
+}
+QLabel#ReadyPill[state="ready"] {
+    background-color: rgba(220, 252, 231, 215);
+    border: 1px solid rgba(34, 197, 94, 140);
+    color: #166534;
+}
+QLabel#ReadyPill[state="searching"] {
+    background-color: rgba(235, 230, 255, 225);
+    border: 1px solid rgba(110, 95, 240, 150);
+    color: #4D3DD8;
 }
 QLabel#HotkeyPill {
     background-color: rgba(235, 232, 250, 200);
@@ -205,27 +230,28 @@ def _make_folder_badge_pixmap(size: int = 34) -> QPixmap:
     return pix
 
 
-class QuickLauncherWindow(QWidget):
+class QuickLauncherWindow(AcrylicWindow):
     """Frameless Windows 11 Acrylic floating Quick Launcher (collapsed pill <-> expanded card)."""
 
     open_folders_requested = Signal()
 
     def __init__(self, container: SfsContainer, idle_mgr: IdleModelManager) -> None:
-        super().__init__(
-            None,
-            Qt.WindowType.Tool
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint,
-        )
+        super().__init__(None)
         self.container = container
         self.idle_mgr = idle_mgr
         self._mode: SearchMode = "all"
         self._seq_id: int = 0
         self._expanded: bool = False
+        self._engine_ready: bool = False
         self._thumb_cache: dict[str, QPixmap] = {}
         self._thumb_labels: dict[str, list[QLabel]] = {}
 
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        # Hide qframelesswindow's default titlebar and keep floating above other apps
+        self.titleBar.hide()
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        self.updateFrameless()
+        self.windowEffect.setAcrylicEffect(self.winId(), gradientColor="F4F2FF78")
+
         self.setStyleSheet(_LAUNCHER_QSS)
         self.resize(_COLLAPSED_SIZE)
 
@@ -288,6 +314,11 @@ class QuickLauncherWindow(QWidget):
         self._btn_clear.clicked.connect(self._clear_query)
         self._btn_clear.hide()
         top_row.addWidget(self._btn_clear)
+
+        self._ready_pill = QLabel("● Loading Engine...")
+        self._ready_pill.setObjectName("ReadyPill")
+        self._ready_pill.setProperty("state", "loading")
+        top_row.addWidget(self._ready_pill)
 
         self._hotkey_pill = QLabel("Ctrl + Shift + F")
         self._hotkey_pill.setObjectName("HotkeyPill")
@@ -393,14 +424,33 @@ class QuickLauncherWindow(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.viewport().setAutoFillBackground(False)
+        scroll.viewport().setStyleSheet("background: transparent;")
         inner = QWidget()
         inner.setObjectName("ScrollInner")
+        inner.setAutoFillBackground(False)
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(2, 2, 6, 2)
         lay.setSpacing(7)
         lay.addStretch(1)
         scroll.setWidget(inner)
         return scroll, lay
+
+    def set_engine_ready(self, ready: bool) -> None:
+        self._engine_ready = ready
+        self._update_ready_pill("ready" if ready else "loading")
+
+    def _update_ready_pill(self, state: str) -> None:
+        if state == "loading":
+            self._ready_pill.setText("● Loading Engine...")
+        elif state == "searching":
+            self._ready_pill.setText("● Searching...")
+        else:
+            self._ready_pill.setText("● Ready")
+        self._ready_pill.setProperty("state", state)
+        self._ready_pill.style().unpolish(self._ready_pill)
+        self._ready_pill.style().polish(self._ready_pill)
 
     def _center_upper_screen(self) -> None:
         screen = QGuiApplication.primaryScreen()
@@ -413,7 +463,7 @@ class QuickLauncherWindow(QWidget):
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
-        apply_win11_acrylic(int(self.winId()), dark_mode=False, rounded=True)
+        self.windowEffect.setAcrylicEffect(self.winId(), gradientColor="F4F2FF78")
 
     def keyPressEvent(self, event) -> None:  # type: ignore[override]
         if event.key() == Qt.Key.Key_Escape:
@@ -484,6 +534,12 @@ class QuickLauncherWindow(QWidget):
             btn.setProperty("active", "true" if key == mode else "false")
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+        # Immediately reflect column visibility so switching tabs feels instant
+        show_docs = mode in ("all", "documents", "pdf", "ocr")
+        show_imgs = mode in ("all", "images")
+        self._doc_col_widget.setVisible(show_docs)
+        self._img_col_widget.setVisible(show_imgs)
+        self._vdivider.setVisible(show_docs and show_imgs)
         if self._input.text().strip():
             self._dispatch_search()
 
@@ -494,6 +550,7 @@ class QuickLauncherWindow(QWidget):
         self.idle_mgr.touch()
         self._seq_id += 1
         seq = self._seq_id
+        self._update_ready_pill("searching")
         self._meta_lbl.setText("Searching...")
         limit = 6 if self._mode == "all" else 12
         self._search_thread.submit(q, self._mode, seq, limit)
@@ -551,6 +608,7 @@ class QuickLauncherWindow(QWidget):
 
         total = len(bundle.doc_results) + len(bundle.image_results)
         self._meta_lbl.setText(f"{total} matches in {bundle.elapsed_ms:.0f} ms")
+        self._update_ready_pill("ready")
 
     def _position_preview_beside(self) -> None:
         screen = QGuiApplication.primaryScreen()

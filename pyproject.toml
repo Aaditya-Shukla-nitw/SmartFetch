@@ -26,6 +26,7 @@ dependencies = [
     "winrt-Windows.Globalization; sys_platform == 'win32'",
     "winrt-Windows.Storage; sys_platform == 'win32'",
     "PySide6>=6.8.0",
+    "PySideSix-Frameless-Window>=0.4.0; sys_platform == 'win32'",
 ]
 
 [dependency-groups]

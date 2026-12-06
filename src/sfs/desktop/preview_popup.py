@@ -17,9 +17,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from qframelesswindow import AcrylicWindow
 
 from sfs.container import SfsContainer
-from sfs.desktop.win_glass import apply_win11_acrylic
 from sfs.desktop.workers import render_image_preview_png, render_pdf_page_png
 from sfs.docs.types import DocSearchResult
 
@@ -43,10 +43,13 @@ def reveal_in_explorer(path: str) -> None:
 
 
 _PREVIEW_QSS = """
+PreviewPopup, AcrylicWindow {
+    background: transparent;
+}
 #PreviewSurface {
-    background-color: rgba(248, 247, 255, 145);
-    border: 1.5px solid rgba(255, 255, 255, 200);
-    border-radius: 16px;
+    background-color: rgba(248, 247, 255, 45);
+    border: 1px solid rgba(255, 255, 255, 165);
+    border-radius: 14px;
 }
 QLabel#PreviewTitle {
     color: #1A192B;
@@ -99,17 +102,15 @@ QPushButton.pillBtnPrimary:hover {
 """
 
 
-class PreviewPopup(QWidget):
+class PreviewPopup(AcrylicWindow):
     """Frosted-glass QuickLook popover for inspecting Photos and PDF/OCR Documents."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(
-            parent,
-            Qt.WindowType.Tool
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint,
-        )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        super().__init__(parent)
+        self.titleBar.hide()
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        self.updateFrameless()
+        self.windowEffect.setAcrylicEffect(self.winId(), gradientColor="F4F2FF82")
         self.setFixedSize(460, 540)
         self.setStyleSheet(_PREVIEW_QSS)
 
@@ -213,7 +214,7 @@ class PreviewPopup(QWidget):
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
-        apply_win11_acrylic(int(self.winId()), dark_mode=False, rounded=True)
+        self.windowEffect.setAcrylicEffect(self.winId(), gradientColor="F4F2FF82")
 
     def keyPressEvent(self, event) -> None:  # type: ignore[override]
         if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Space):
