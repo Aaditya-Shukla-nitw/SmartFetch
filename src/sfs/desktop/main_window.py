@@ -355,6 +355,8 @@ class SmartVaultWindow(QMainWindow):
     def _on_folders_dropped_on_home(self, folders: list[str]) -> None:
         if not folders:
             return
+        self.raise_()
+        self.activateWindow()
         box = QMessageBox(self)
         box.setWindowTitle("Add Folder to SmartVault")
         folder_preview = folders[0] if len(folders) == 1 else f"{len(folders)} folders"

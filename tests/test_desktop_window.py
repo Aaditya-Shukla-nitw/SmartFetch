@@ -74,6 +74,39 @@ def test_build_file_mime_data_creates_native_local_urls(tmp_path: Path) -> None:
     assert str(f1.resolve()) in mime.text()
 
 
+def test_folder_drop_zone_defers_signal_so_windows_explorer_never_freezes(qapp, tmp_path: Path) -> None:
+    """Regression test: dropEvent must return BEFORE folders_dropped fires so OLE DoDragDrop never deadlocks Explorer."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QDropEvent
+    from sfs.desktop.drag_drop import FolderDropZone
+
+    folder = tmp_path / "DroppedDownloads"
+    folder.mkdir()
+
+    zone = FolderDropZone("Drop here", "Hint")
+    received: list[list[str]] = []
+    zone.folders_dropped.connect(received.append)
+
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(folder))])
+    ev = QDropEvent(
+        QPointF(10, 10),
+        Qt.DropAction.CopyAction,
+        mime,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    zone.dropEvent(ev)
+
+    # Immediately after dropEvent returns, slot MUST NOT have run synchronously yet!
+    assert ev.isAccepted()
+    assert received == []
+
+    # On next event loop tick, slot fires cleanly with the dropped folder
+    qapp.processEvents()
+    assert received == [[str(folder.resolve())]]
+
+
 def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -> None:
     win = SmartVaultWindow(test_container)
     try:
