@@ -16,7 +16,6 @@ from sfs.storage.repositories import (
     VirtualFolderRepository,
     WatchRootRepository,
 )
-from sfs.vfs.drive import DriveMountManager
 from sfs.watcher.monitor import FileSystemMonitor
 from sfs.watcher.reconciler import EventCallback, PathReconciler
 
@@ -82,7 +81,6 @@ class SfsContainer:
             vision_embedder=self.vision_embedder,
             candidate_pool=self.settings.binary_candidate_pool,
         )
-        self.drive_manager = DriveMountManager(self)
 
     def start_background_services(self, reconcile_on_start: bool = True) -> None:
         self.pipeline.start_worker()
@@ -91,7 +89,6 @@ class SfsContainer:
         self.monitor.start()
 
     def close(self) -> None:
-        self.drive_manager.unmount()
         self.monitor.stop()
         self.pipeline.stop_worker()
         self.db.close()

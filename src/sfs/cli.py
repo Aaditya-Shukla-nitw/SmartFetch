@@ -21,7 +21,7 @@ app = typer.Typer(
     help="NextGenFileSystem — Pure Visual Semantic Image Search",
     no_args_is_help=True,
 )
-vfolder_app = typer.Typer(help="Manage saved semantic virtual folders (for GUI & S:\\ drive)")
+vfolder_app = typer.Typer(help="Manage saved semantic Collections")
 app.add_typer(vfolder_app, name="vfolder")
 console = Console()
 
@@ -310,32 +310,6 @@ def cmd_vfolder_remove(
             console.print(f"[green]Removed virtual folder:[/green] {name}")
         else:
             console.print(f"[yellow]Virtual folder not found:[/yellow] {name}")
-    finally:
-        container.close()
-
-
-@app.command("mount")
-def cmd_mount(
-    drive: str = typer.Argument("S:", help="Windows drive letter to mount, e.g. S:"),
-    data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
-) -> None:
-    """Mount a read-only virtual semantic drive in Windows Explorer (requires WinFsp)."""
-    from sfs.vfs.drive import mount_semantic_drive
-
-    mountpoint = drive.strip().rstrip("\\")
-    if len(mountpoint) == 1:
-        mountpoint = f"{mountpoint}:"
-
-    container = _build_container(data_dir=data_dir)
-    try:
-        console.print(
-            f"[bold cyan]Mounting NextGenFS virtual drive at {mountpoint}\\[/bold cyan] "
-            f"(Press Ctrl+C to unmount)"
-        )
-        mount_semantic_drive(container, mountpoint=mountpoint)
-    except RuntimeError as exc:
-        console.print(Panel.fit(str(exc), title="WinFsp Required", border_style="yellow"))
-        raise typer.Exit(code=1)
     finally:
         container.close()
 
