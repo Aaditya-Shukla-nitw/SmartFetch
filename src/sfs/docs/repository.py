@@ -27,12 +27,15 @@ def _pack_f16(vec: np.ndarray) -> bytes:
 
 
 def _sanitize_fts_query(raw: str) -> str:
-    """Convert a free-form user query into a safe FTS5 OR-query preserving alphanumeric IDs."""
+    """Convert a free-form user query into a safe FTS5 query preserving alphanumeric IDs."""
     tokens = re.findall(r"[A-Za-z0-9_]+", raw)
-    if not tokens:
+    # Keep words >= 2 chars or numeric tokens (e.g. "4" in "semester 4")
+    filtered = [t for t in tokens if len(t) >= 2 or t.isdigit()]
+    if not filtered:
+        filtered = tokens
+    if not filtered:
         return ""
-    # Prefix-match tokens >= 3 chars so partial codes like "INV884" match "INV88412"
-    parts = [f'"{t}"*' if len(t) >= 3 else f'"{t}"' for t in tokens[:16]]
+    parts = [f'"{t}"*' if len(t) >= 3 else f'"{t}"' for t in filtered[:16]]
     return " OR ".join(parts)
 
 
@@ -213,6 +216,101 @@ class DocRepository:
             "SELECT * FROM doc_files WHERE id = ?", (file_id,)
         ).fetchone()
         return dict(row) if row else None
+
+    def list_files_by_root(self, root_id: int) -> list[dict[str, Any]]:
+        rows = self.db.get_conn().execute(
+            "SELECT * FROM doc_files WHERE root_id = ?", (root_id,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_file_by_ntfs(self, volume_id: int, file_index: int) -> dict[str, Any] | None:
+        row = self.db.get_conn().execute(
+            "SELECT * FROM doc_files WHERE volume_id = ? AND file_index = ?",
+            (volume_id, file_index),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def update_file_path(
+        self,
+        *,
+        file_id: int,
+        new_path: str,
+        new_parent_dir: str,
+        new_filename: str,
+        new_ext: str,
+        mtime_ns: int,
+        size_bytes: int,
+    ) -> None:
+        """Update a moved/renamed document's path with zero re-OCR or re-embedding."""
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT content_id, filename FROM doc_files WHERE id = ?", (file_id,)
+            ).fetchone()
+            if row is None:
+                return
+            conn.execute(
+                """
+                UPDATE doc_files
+                SET path = ?, parent_dir = ?, filename = ?, ext = ?, mtime_ns = ?, size_bytes = ?
+                WHERE id = ?
+                """,
+                (new_path, new_parent_dir, new_filename, new_ext.lower(), mtime_ns, size_bytes, file_id),
+            )
+            # Keep FTS5 filename column in sync if the file was renamed
+            if row["filename"] != new_filename:
+                chunk_rows = conn.execute(
+                    "SELECT id, text FROM doc_chunks WHERE content_id = ?", (row["content_id"],)
+                ).fetchall()
+                for cr in chunk_rows:
+                    conn.execute("DELETE FROM doc_chunks_fts WHERE rowid = ?", (cr["id"],))
+                    conn.execute(
+                        "INSERT INTO doc_chunks_fts(rowid, text, filename) VALUES (?, ?, ?)",
+                        (cr["id"], cr["text"], new_filename),
+                    )
+
+    @staticmethod
+    def _gc_orphan_content(conn, content_id: int) -> None:
+        ref = conn.execute(
+            "SELECT 1 FROM doc_files WHERE content_id = ? LIMIT 1", (content_id,)
+        ).fetchone()
+        if ref is not None:
+            return
+        chunk_ids = [
+            int(r["id"])
+            for r in conn.execute(
+                "SELECT id FROM doc_chunks WHERE content_id = ?", (content_id,)
+            ).fetchall()
+        ]
+        for cid in chunk_ids:
+            conn.execute("DELETE FROM doc_chunks_fts WHERE rowid = ?", (cid,))
+            conn.execute("DELETE FROM vec_doc_bin WHERE chunk_id = ?", (cid,))
+        conn.execute("DELETE FROM doc_chunks WHERE content_id = ?", (content_id,))
+        conn.execute("DELETE FROM doc_contents WHERE id = ?", (content_id,))
+
+    def delete_file_by_id(self, file_id: int) -> bool:
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT content_id FROM doc_files WHERE id = ?", (file_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            content_id = int(row["content_id"])
+            conn.execute("DELETE FROM doc_files WHERE id = ?", (file_id,))
+            self._gc_orphan_content(conn, content_id)
+            return True
+
+    def delete_files_for_root(self, root_id: int) -> int:
+        with self.db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, content_id FROM doc_files WHERE root_id = ?", (root_id,)
+            ).fetchall()
+            if not rows:
+                return 0
+            content_ids = {int(r["content_id"]) for r in rows}
+            conn.execute("DELETE FROM doc_files WHERE root_id = ?", (root_id,))
+            for cid in content_ids:
+                self._gc_orphan_content(conn, cid)
+            return len(rows)
 
     def get_detail(self, file_id: int) -> DocDetail | None:
         row = self.db.get_conn().execute(

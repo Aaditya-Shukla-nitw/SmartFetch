@@ -351,13 +351,14 @@ def cmd_docs_index(
 def cmd_docs_search(
     query: str = typer.Argument(..., help="Search by exact ID/code or natural-language meaning"),
     limit: int = typer.Option(10, "--limit", "-n", min=1, max=50),
+    doc_type: Optional[str] = typer.Option(None, "--type", "-t", help="Filter: pdf, docx, text, image_ocr"),
     data_dir: Optional[Path] = typer.Option(None, "--data-dir"),
 ) -> None:
     """Hybrid search across indexed documents & OCR text."""
     container = _build_container(data_dir=data_dir)
     try:
         t0 = time.perf_counter()
-        results = container.doc_search_engine.search(query, limit=limit)
+        results = container.doc_search_engine.search(query, limit=limit, doc_type=doc_type)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         if not results:
             console.print(f"[yellow]No documents matched:[/yellow] {query!r}")
@@ -376,6 +377,40 @@ def cmd_docs_search(
                 f"[bold]{hit.filename}[/bold] ({hit.doc_type.upper()})\n[dim]{hit.snippet}[/dim]\n[green]{hit.path}[/green]",
             )
         console.print(table)
+    finally:
+        container.close()
+
+
+@docs_app.command("status")
+def cmd_docs_status(data_dir: Optional[Path] = typer.Option(None, "--data-dir")) -> None:
+    """Display indexed document counts, chunks, OCR availability, and doc roots."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        st = container.doc_pipeline.get_status()
+        roots_str = (
+            "\n".join(f"  - [{r.id}] {r.path} (recursive={r.recursive})" for r in st.doc_roots)
+            or "  (none)"
+        )
+        console.print(
+            Panel.fit(
+                f"Indexed Documents: [bold]{st.total_docs}[/bold]  |  "
+                f"Searchable Chunks: [bold]{st.total_chunks}[/bold]\n"
+                f"Windows Native OCR: [cyan]{'Available' if st.ocr_available else 'Unavailable'}[/cyan]\n"
+                f"Document Roots:\n{roots_str}",
+                title="Documents & OCR Status",
+            )
+        )
+    finally:
+        container.close()
+
+
+@docs_app.command("reconcile")
+def cmd_docs_reconcile(data_dir: Optional[Path] = typer.Option(None, "--data-dir")) -> None:
+    """Sync moved, renamed, modified, and deleted documents with zero re-OCR/re-embedding."""
+    container = _build_container(data_dir=data_dir)
+    try:
+        summary = container.doc_pipeline.reconcile_all_roots()
+        console.print(f"[green]Document reconciliation complete:[/green] {summary}")
     finally:
         container.close()
 

@@ -35,8 +35,12 @@ def create_app(
             active_container.monitor.start()
         if reconcile_on_start:
             # Run offline reconciliation in the background so the server binds port 8765 immediately
+            def _startup_reconcile() -> None:
+                active_container.reconciler.reconcile_all_roots()
+                active_container.doc_pipeline.reconcile_all_roots()
+
             threading.Thread(
-                target=active_container.reconciler.reconcile_all_roots,
+                target=_startup_reconcile,
                 name="sfs-startup-reconcile",
                 daemon=True,
             ).start()

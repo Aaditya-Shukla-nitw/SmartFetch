@@ -306,10 +306,19 @@ async def add_doc_root(payload: AddDocRootRequest, request: Request) -> dict[str
 
 @router.delete("/docs/roots/{root_id}")
 async def remove_doc_root(root_id: int, request: Request) -> dict[str, Any]:
-    removed = _get_container(request).doc_root_repo.remove_root(root_id)
+    removed = _get_container(request).doc_pipeline.remove_root(root_id)
     if not removed:
         raise HTTPException(status_code=404, detail=f"Document root {root_id} not found")
     return {"removed": True, "root_id": root_id}
+
+
+@router.post("/docs/reconcile")
+async def reconcile_docs(request: Request) -> dict[str, Any]:
+    import anyio
+
+    container = _get_container(request)
+    summary = await anyio.to_thread.run_sync(container.doc_pipeline.reconcile_all_roots)
+    return {"summary": summary}
 
 
 @router.get("/docs/search", response_model=DocSearchResponse)
@@ -317,12 +326,16 @@ async def search_docs(
     request: Request,
     q: str = Query(..., min_length=1),
     limit: int = Query(default=15, ge=1, le=50),
+    doc_type: str | None = Query(default=None),
+    prefix: str | None = Query(default=None),
 ) -> DocSearchResponse:
     import anyio
 
     container = _get_container(request)
     results = await anyio.to_thread.run_sync(
-        lambda: container.doc_search_engine.search(q, limit=limit)
+        lambda: container.doc_search_engine.search(
+            q, limit=limit, doc_type=doc_type, path_prefix=prefix
+        )
     )
     return DocSearchResponse(query=q, count=len(results), results=results)
 
