@@ -1,0 +1,65 @@
+"""SmartVault centralized design system (Phase 1 Foundation)."""
+
+from sfs.desktop.design.components import (
+    Card,
+    ConfirmDialog,
+    DestructiveButton,
+    EmptyState,
+    FeedbackBanner,
+    IconButton,
+    LoadingIndicator,
+    NavItemButton,
+    PrimaryButton,
+    SearchInput,
+    SecondaryButton,
+    StatusBadge,
+    apply_tooltip,
+)
+from sfs.desktop.design.icons import (
+    available_icon_names,
+    fluent_icon,
+    fluent_pixmap,
+    make_app_icon,
+    make_folder_icon,
+)
+from sfs.desktop.design.stylesheet import build_stylesheet
+from sfs.desktop.design.tokens import (
+    COLORS,
+    DIMS,
+    RADIUS,
+    SPACE,
+    TYPOGRAPHY,
+    contrast_ratio,
+    make_font,
+    resolve_ui_font_family,
+)
+
+__all__ = [
+    "COLORS",
+    "DIMS",
+    "RADIUS",
+    "SPACE",
+    "TYPOGRAPHY",
+    "Card",
+    "ConfirmDialog",
+    "DestructiveButton",
+    "EmptyState",
+    "FeedbackBanner",
+    "IconButton",
+    "LoadingIndicator",
+    "NavItemButton",
+    "PrimaryButton",
+    "SearchInput",
+    "SecondaryButton",
+    "StatusBadge",
+    "apply_tooltip",
+    "available_icon_names",
+    "build_stylesheet",
+    "contrast_ratio",
+    "fluent_icon",
+    "fluent_pixmap",
+    "make_app_icon",
+    "make_folder_icon",
+    "make_font",
+    "resolve_ui_font_family",
+]
