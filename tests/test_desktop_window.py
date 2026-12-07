@@ -115,7 +115,7 @@ def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -
         assert not win._btn_fwd.isEnabled()
 
         win.navigate_to("folders")
-        assert win._crumb_lbl.text() == "Folder Watch 🔍"
+        assert win._crumb_lbl.text() == "Folder Watch"
         assert win._btn_back.isEnabled()
         assert not win._btn_fwd.isEnabled()
 
@@ -125,7 +125,7 @@ def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -
         assert win._btn_fwd.isEnabled()
 
         win.go_forward()
-        assert win._crumb_lbl.text() == "Folder Watch 🔍"
+        assert win._crumb_lbl.text() == "Folder Watch"
 
         win.set_engine_ready(True)
         assert win._status_pill.text() == "Ready"
@@ -733,7 +733,7 @@ def test_unified_single_sink_indexes_multiple_folders_simultaneously_for_photos_
     try:
         # Dropping onto Home goes straight to Folder Watch with NO modal popup
         win._on_folders_dropped_on_home([str(dir_a), str(dir_b)])
-        assert win._crumb_lbl.text() == "Folder Watch 🔍"
+        assert win._crumb_lbl.text() == "Folder Watch"
         fv = win.folders_view
 
         # Multiple folder workers (2 photo + 2 doc) launched simultaneously
@@ -752,20 +752,20 @@ def test_unified_single_sink_indexes_multiple_folders_simultaneously_for_photos_
 
 
 def test_publish_labels_documents_folder_watch_and_coming_soon_tabs(qapp, test_container) -> None:
-    """Verify publishing UI labels: Documents, Folder Watch 🔍, and Coming Soon on Collections & Organize."""
+    """Verify publishing UI labels: Documents, Folder Watch, and Coming Soon on Collections & Organize."""
     from PySide6.QtWidgets import QLabel
 
     win = SmartVaultWindow(test_container)
     try:
-        assert win._nav_buttons["docs"][0].text().strip() == "Documents"
-        assert win._nav_buttons["folders"][0].text().strip() == "Folder Watch 🔍"
+        assert win._nav_buttons["docs"][0].label() == "Documents"
+        assert win._nav_buttons["folders"][0].label() == "Folder Watch"
         assert win.find_view._docs_col_title.text() == "Documents"
 
         win.navigate_to("docs")
         assert win._crumb_lbl.text() == "Documents"
 
         win.navigate_to("folders")
-        assert win._crumb_lbl.text() == "Folder Watch 🔍"
+        assert win._crumb_lbl.text() == "Folder Watch"
 
         win.navigate_to("collections")
         col_texts = " ".join(lbl.text() for lbl in win._page_widgets["collections"].findChildren(QLabel))

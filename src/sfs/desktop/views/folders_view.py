@@ -75,7 +75,7 @@ class FoldersView(QWidget):
         hdr = QHBoxLayout()
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
-        title = QLabel("Folder Watch 🔍")
+        title = QLabel("Folder Watch")
         title.setObjectName("PageTitle")
         sub = QLabel(
             "Drop one or more folders — images go to Visual Search and documents go to text & OCR simultaneously."

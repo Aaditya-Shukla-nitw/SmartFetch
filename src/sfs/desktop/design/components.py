@@ -239,7 +239,9 @@ class NavItemButton(QPushButton):
         self._label = label
         self._icon_name = icon_name
         self._active = False
+        self._compact = False
         self.setProperty("class", "navBtn")
+        self.setProperty("compact", "false")
         self.setProperty("active", "false")
         self.setMinimumHeight(DIMS.nav_item_height)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -251,8 +253,26 @@ class NavItemButton(QPushButton):
     def set_active(self, active: bool) -> None:
         self._active = bool(active)
         self.setProperty("active", "true" if self._active else "false")
+        self.setAccessibleDescription("Current page" if self._active else "")
         self._sync_icon()
         _repolish(self)
+
+    def is_active(self) -> bool:
+        return self._active
+
+    def set_compact(self, compact: bool) -> None:
+        """Icon-only rail mode for narrow windows (label moves to tooltip + accessible name)."""
+        self._compact = bool(compact)
+        self.setProperty("compact", "true" if self._compact else "false")
+        self.setText("" if self._compact else f"  {self._label}")
+        self.setToolTip(self._label if self._compact else "")
+        _repolish(self)
+
+    def is_compact(self) -> bool:
+        return self._compact
+
+    def label(self) -> str:
+        return self._label
 
     def _sync_icon(self) -> None:
         color = COLORS.primary if self._active else COLORS.text_body_muted

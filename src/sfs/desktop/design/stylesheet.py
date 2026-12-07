@@ -109,6 +109,24 @@ QPushButton.navBtn[active="true"] {{
     color: {c.primary};
     font-weight: 600;
 }}
+QPushButton.navBtn[compact="true"] {{
+    padding: 8px 0px;
+    text-align: center;
+}}
+QLabel#NavGroupLabel {{
+    color: {c.text_secondary};
+    font-size: {t.supporting.size_px}px;
+    font-weight: 600;
+    padding: 0px 12px;
+}}
+QLabel#BreadcrumbRoot {{
+    color: {c.text_secondary};
+    font-size: 13px;
+    font-weight: 400;
+}}
+QFrame#FeedbackHost {{
+    background-color: transparent;
+}}
 QFrame#SidebarDivider {{
     background-color: {c.border};
     max-height: 1px;
