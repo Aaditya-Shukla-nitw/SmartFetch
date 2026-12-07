@@ -264,8 +264,8 @@ class SmartVaultWindow(QMainWindow):
         self._register_page(
             "organize",
             _PhasePlaceholderView(
-                "Smart Sort (Organize) — Upcoming Phase",
-                "Privacy-first natural-language folder organization (with Dry-Run Preview & Undo History) will plug directly into this screen.",
+                "Smart Sort (Organize) — Coming Soon",
+                "Privacy-first natural-language folder organization is coming soon.",
                 lambda: self.navigate_to("folders"),
             ),
         )
