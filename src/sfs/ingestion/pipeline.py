@@ -56,6 +56,7 @@ class IndexingPipeline:
         self.image_extractor = ImageExtractor(settings)
 
         self._stats_lock = threading.Lock()
+        self._active_runs = 0
         self._processed = 0
         self._deduplicated = 0
         self._near_duplicates = 0
@@ -232,6 +233,8 @@ class IndexingPipeline:
             else []
         )
 
+        with self._stats_lock:
+            self._active_runs += 1
         try:
             for start in range(0, total, eff_batch):
                 if self._wait_if_paused(root_id):
@@ -260,7 +263,12 @@ class IndexingPipeline:
                     if on_progress is not None:
                         on_progress(completed, total, fpath, outcome)
         finally:
-            if total > 0 and self.settings.low_memory_mode:
+            should_unload = False
+            with self._stats_lock:
+                self._active_runs = max(0, self._active_runs - 1)
+                if self._active_runs == 0 and total > 0 and self.settings.low_memory_mode:
+                    should_unload = True
+            if should_unload:
                 unload_fn = getattr(self.vision_embedder, "unload_image_encoder", None)
                 if callable(unload_fn):
                     unload_fn()

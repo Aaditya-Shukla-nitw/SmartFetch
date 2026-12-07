@@ -115,7 +115,7 @@ def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -
         assert not win._btn_fwd.isEnabled()
 
         win.navigate_to("folders")
-        assert win._crumb_lbl.text() == "Indexed Folders"
+        assert win._crumb_lbl.text() == "Folder Watch 🔍"
         assert win._btn_back.isEnabled()
         assert not win._btn_fwd.isEnabled()
 
@@ -125,7 +125,7 @@ def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -
         assert win._btn_fwd.isEnabled()
 
         win.go_forward()
-        assert win._crumb_lbl.text() == "Indexed Folders"
+        assert win._crumb_lbl.text() == "Folder Watch 🔍"
 
         win.set_engine_ready(True)
         assert win._status_pill.text() == "Ready"
@@ -154,28 +154,25 @@ def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
         win.navigate_to("folders")
         fv = win.folders_view
 
-        assert fv._photo_list.count() == 1
-        assert fv._doc_list.count() == 1
-        assert fv._photo_list.item(0).text() == sample_images_dir["root"].name
-        assert not fv._photo_list.item(0).icon().isNull()
-        assert fv._doc_list.item(0).text() == "sample_docs"
-        assert not fv._doc_list.item(0).icon().isNull()
-        assert str(docs_dir.resolve()).lower() in fv._doc_list.item(0).toolTip().lower()
+        assert fv._folder_list.count() == 2
+        names = [fv._folder_list.item(i).text() for i in range(fv._folder_list.count())]
+        assert sample_images_dir["root"].name in names
+        assert "sample_docs" in names
+        for i in range(fv._folder_list.count()):
+            assert not fv._folder_list.item(i).icon().isNull()
         assert "3 photos" in fv._photo_count_lbl.text()
         assert "1 doc" in fv._doc_count_lbl.text()
         assert "1 chunks" in fv._doc_count_lbl.text()
 
-        # Remove Doc root -> must disappear immediately without changing tabs
-        fv._doc_list.setCurrentRow(0)
-        fv._remove_doc_root()
-        assert fv._doc_list.count() == 0
-        assert "0 docs • 0 chunks" in fv._doc_count_lbl.text()
-        assert "0 docs" in win._meter_counts.text()
+        # Remove both watched folders cleanly from the unified list
+        fv._folder_list.setCurrentRow(0)
+        fv._remove_selected_folder()
+        assert fv._folder_list.count() == 1
 
-        # Remove Photo root -> must call monitor.sync_roots() (no AttributeError) & disappear immediately
-        fv._photo_list.setCurrentRow(0)
-        fv._remove_photo_root()
-        assert fv._photo_list.count() == 0
+        fv._folder_list.setCurrentRow(0)
+        fv._remove_selected_folder()
+        assert fv._folder_list.count() == 0
+        assert "0 docs • 0 chunks" in fv._doc_count_lbl.text()
         assert "0 photos" in fv._photo_count_lbl.text()
         assert "0 photos • 0 docs" == win._meter_counts.text()
     finally:
@@ -252,16 +249,16 @@ def test_photo_and_doc_indexing_run_in_parallel_independently(
         fv.enqueue_folders([str(photo_dir)], "photos")
 
         # Both independent workers must be active at the same time
-        assert fv._doc_worker is not None
-        assert fv._photo_worker is not None
+        assert len(fv._active_doc_workers) == 1
+        assert len(fv._active_photo_workers) == 1
 
         deadline = time.monotonic() + 6.0
-        while (fv._doc_worker is not None or fv._photo_worker is not None) and time.monotonic() < deadline:
+        while (fv._active_doc_workers or fv._active_photo_workers) and time.monotonic() < deadline:
             qapp.processEvents()
             time.sleep(0.02)
 
-        assert fv._doc_worker is None
-        assert fv._photo_worker is None
+        assert not fv._active_doc_workers
+        assert not fv._active_photo_workers
         assert "photos" in thread_ids and "docs" in thread_ids
         assert thread_ids["photos"] != thread_ids["docs"]
     finally:
@@ -391,15 +388,14 @@ def test_real_concurrent_photo_and_doc_indexing_writes_sqlite_cleanly(
         fv.enqueue_folders([str(sample_images_dir["root"])], "photos")
 
         deadline = time.monotonic() + 10.0
-        while (fv._doc_worker is not None or fv._photo_worker is not None) and time.monotonic() < deadline:
+        while (fv._active_doc_workers or fv._active_photo_workers) and time.monotonic() < deadline:
             qapp.processEvents()
             time.sleep(0.02)
 
-        assert fv._doc_worker is None
-        assert fv._photo_worker is None
+        assert not fv._active_doc_workers
+        assert not fv._active_photo_workers
         assert fv._banner.property("error") is not True
-        assert fv._photo_list.count() == 1
-        assert fv._doc_list.count() == 1
+        assert fv._folder_list.count() == 2
         assert win._meter_counts.text() == "3 photos • 2 docs"
         assert "3 photos" in fv._photo_count_lbl.text()
         assert "2 docs • 2 chunks" in fv._doc_count_lbl.text()
@@ -431,7 +427,7 @@ def test_error_reporting_surfaces_red_status_pill_and_error_banner(
         monkeypatch.setattr(window_container.doc_pipeline, "index_directory", _boom)
         win.folders_view.enqueue_folders(["C:/nonexistent_dir"], "docs")
         deadline = time.monotonic() + 5.0
-        while win.folders_view._doc_worker is not None and time.monotonic() < deadline:
+        while win.folders_view._active_doc_workers and time.monotonic() < deadline:
             qapp.processEvents()
             time.sleep(0.02)
 
@@ -645,7 +641,7 @@ def test_double_clicking_graphical_folder_opens_windows_explorer(
     win = SmartVaultWindow(window_container)
     try:
         win.navigate_to("folders")
-        item = win.folders_view._doc_list.item(0)
+        item = win.folders_view._folder_list.item(0)
         assert item is not None
         assert item.text() == "MyInvoices"
         win.folders_view._on_folder_double_clicked(item)
@@ -703,5 +699,80 @@ def test_home_recent_searches_scroll_independently_and_collapse_prefixes(
         assert hv._recent_queries[0] == "computer networks autonomous systems"
         assert "computer networks auton" not in hv._recent_queries
         assert "computer networks autonomous" not in hv._recent_queries
+    finally:
+        win.close()
+
+
+def test_unified_single_sink_indexes_multiple_folders_simultaneously_for_photos_and_docs(
+    qapp, window_container, tmp_path: Path
+) -> None:
+    """Dropping multiple mixed folders onto the single sink indexes photos & docs across all folders concurrently."""
+    import time
+    from PIL import Image
+
+    dir_a = tmp_path / "FolderA"
+    dir_b = tmp_path / "FolderB"
+    dir_a.mkdir()
+    dir_b.mkdir()
+
+    # Each folder has BOTH a real photo (> 512 bytes) and a real document
+    from PIL import ImageDraw
+
+    im_a = Image.new("RGB", (200, 200), color=(200, 60, 40))
+    ImageDraw.Draw(im_a).ellipse((20, 20, 180, 180), fill=(255, 220, 80), outline=(10, 20, 30), width=4)
+    im_a.save(dir_a / "sunset_a.png", "PNG")
+    (dir_a / "notes_a.txt").write_text("Quarterly engineering report alpha 2026.", encoding="utf-8")
+
+    im_b = Image.new("RGB", (200, 200), color=(40, 100, 200))
+    ImageDraw.Draw(im_b).rectangle((30, 30, 170, 170), fill=(80, 210, 190), outline=(255, 255, 255), width=4)
+    im_b.save(dir_b / "ocean_b.png", "PNG")
+    (dir_b / "notes_b.txt").write_text("Annual travel itinerary beta 2026.", encoding="utf-8")
+
+    window_container.monitor.start()
+    win = SmartVaultWindow(window_container)
+    try:
+        # Dropping onto Home goes straight to Folder Watch with NO modal popup
+        win._on_folders_dropped_on_home([str(dir_a), str(dir_b)])
+        assert win._crumb_lbl.text() == "Folder Watch 🔍"
+        fv = win.folders_view
+
+        # Multiple folder workers (2 photo + 2 doc) launched simultaneously
+        deadline = time.monotonic() + 12.0
+        while (fv._active_photo_workers or fv._active_doc_workers) and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+        assert not fv._active_photo_workers
+        assert not fv._active_doc_workers
+        assert fv._folder_list.count() == 2
+        assert win._meter_counts.text() == "2 photos • 2 docs"
+    finally:
+        win.close()
+        window_container.monitor.stop()
+
+
+def test_publish_labels_documents_folder_watch_and_coming_soon_tabs(qapp, test_container) -> None:
+    """Verify publishing UI labels: Documents, Folder Watch 🔍, and Coming Soon on Collections & Organize."""
+    from PySide6.QtWidgets import QLabel
+
+    win = SmartVaultWindow(test_container)
+    try:
+        assert win._nav_buttons["docs"][0].text().strip() == "Documents"
+        assert win._nav_buttons["folders"][0].text().strip() == "Folder Watch 🔍"
+        assert win.find_view._docs_col_title.text() == "Documents"
+
+        win.navigate_to("docs")
+        assert win._crumb_lbl.text() == "Documents"
+
+        win.navigate_to("folders")
+        assert win._crumb_lbl.text() == "Folder Watch 🔍"
+
+        win.navigate_to("collections")
+        col_texts = " ".join(lbl.text() for lbl in win._page_widgets["collections"].findChildren(QLabel))
+        assert "Coming Soon" in col_texts
+
+        win.navigate_to("organize")
+        org_texts = " ".join(lbl.text() for lbl in win._page_widgets["organize"].findChildren(QLabel))
+        assert "Coming Soon" in org_texts
     finally:
         win.close()

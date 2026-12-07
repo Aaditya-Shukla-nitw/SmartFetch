@@ -125,7 +125,7 @@ class HomeView(QWidget):
 
         card_ocr = _ActionCard(
             "ocr",
-            "Extract Text (OCR)",
+            "Documents",
             "Find text inside PDFs, notes and scans",
             icon_color="#0284C7",
         )
@@ -173,8 +173,8 @@ class HomeView(QWidget):
         drop_wrap.addWidget(drop_hdr)
 
         self._drop_zone = FolderDropZone(
-            "Drop any folder from Windows Explorer here to index it",
-            "You will be asked whether to add it to Visual Photo Search or Documents & OCR so they stay cleanly separated.",
+            "Drop one or more folders from Windows Explorer here to watch & index",
+            "Images are indexed for Visual Search and documents for OCR & text automatically in parallel.",
         )
         self._drop_zone.folders_dropped.connect(self.folders_dropped_on_home.emit)
         drop_wrap.addWidget(self._drop_zone)

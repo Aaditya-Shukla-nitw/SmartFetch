@@ -461,7 +461,7 @@ class FindView(QWidget):
         d_lay.setContentsMargins(12, 12, 12, 12)
         d_lay.setSpacing(8)
         d_hdr = QHBoxLayout()
-        self._docs_col_title = QLabel("Documents & OCR")
+        self._docs_col_title = QLabel("Documents")
         self._docs_col_title.setObjectName("SectionHeading")
         self._docs_col_count = QLabel("0 matches")
         self._docs_col_count.setObjectName("MutedNote")

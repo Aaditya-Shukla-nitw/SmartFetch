@@ -33,21 +33,21 @@ from sfs.desktop.workers import IdleModelManager
 _PAGE_TITLES: dict[str, str] = {
     "home": "Home",
     "find": "Find",
-    "docs": "Documents & OCR",
+    "docs": "Documents",
     "images": "Images",
     "collections": "Collections",
-    "folders": "Indexed Folders",
+    "folders": "Folder Watch 🔍",
     "organize": "Organize",
 }
 
 _NAV_ITEMS: list[tuple[str, str, str] | None] = [
     ("home", "Home", "home"),
     ("find", "Find", "find"),
-    ("docs", "Documents & OCR", "docs"),
+    ("docs", "Documents", "docs"),
     ("images", "Images", "images"),
     None,
     ("collections", "Collections", "collections"),
-    ("folders", "Folders", "folders"),
+    ("folders", "Folder Watch 🔍", "folders"),
     ("organize", "Organize", "organize"),
 ]
 
@@ -81,9 +81,9 @@ class _PhasePlaceholderView(QWidget):
         d.setObjectName("PageSubtitle")
         d.setWordWrap(True)
 
-        btn = QPushButton("Open Indexed Folders")
+        btn = QPushButton("Open Folder Watch 🔍")
         btn.setProperty("class", "primaryBtn")
-        btn.setFixedWidth(180)
+        btn.setFixedWidth(190)
         btn.clicked.connect(on_open_folders)
 
         c_lay.addWidget(t)
@@ -256,8 +256,8 @@ class SmartVaultWindow(QMainWindow):
         self._register_page(
             "collections",
             _PhasePlaceholderView(
-                "Collections — Coming in Phase 4",
-                "Browse, create, and manage saved visual photo Collections in Phase 4.",
+                "Collections — Coming Soon",
+                "Smart visual photo collections are coming soon.",
                 lambda: self.navigate_to("folders"),
             ),
         )
@@ -357,25 +357,8 @@ class SmartVaultWindow(QMainWindow):
             return
         self.raise_()
         self.activateWindow()
-        box = QMessageBox(self)
-        box.setWindowTitle("Add Folder to SmartVault")
-        folder_preview = folders[0] if len(folders) == 1 else f"{len(folders)} folders"
-        box.setText(f"Where would you like to index {folder_preview}?")
-        box.setInformativeText(
-            "Photos and Documents & OCR are kept in separate libraries so search results never mix."
-        )
-        btn_photos = box.addButton("Visual Photo Search", QMessageBox.ButtonRole.AcceptRole)
-        btn_docs = box.addButton("Documents & OCR", QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-
-        clicked = box.clickedButton()
-        if clicked is btn_photos:
-            self.navigate_to("folders")
-            self.folders_view.enqueue_folders(folders, "photos")
-        elif clicked is btn_docs:
-            self.navigate_to("folders")
-            self.folders_view.enqueue_folders(folders, "docs")
+        self.navigate_to("folders")
+        self.folders_view.enqueue_folders(folders, "both")
 
     def _set_status(self, state: str, label: str) -> None:
         self._status_pill.setText(label)

@@ -1,9 +1,9 @@
-"""Folders management view with independent parallel Photo and Document & OCR workers."""
+"""Folder Watch view with one unified Drag-IN sink and simultaneous multi-folder multi-threading."""
 
 from __future__ import annotations
 
-from collections import deque
 import logging
+import os
 from pathlib import Path
 import subprocess
 from typing import Literal
@@ -30,6 +30,7 @@ from sfs.desktop.theme import make_folder_icon
 from sfs.desktop.workers import make_qt_index_worker, make_qt_reconcile_worker
 
 _PATH_ROLE = Qt.ItemDataRole.UserRole + 1
+_IDS_ROLE = Qt.ItemDataRole.UserRole + 2  # tuple[int | None, int | None] -> (photo_root_id, doc_root_id)
 
 
 def open_folder_in_explorer(folder_path: str) -> bool:
@@ -42,7 +43,7 @@ def open_folder_in_explorer(folder_path: str) -> bool:
 
 
 class FoldersView(QWidget):
-    """Manage Photo folders and Document/OCR folders with independent parallel background workers."""
+    """Unified Folder Watch screen — one sink routes images to Visual Search and docs to OCR/Text concurrently."""
 
     counts_changed = Signal()
     busy_changed = Signal(bool, str)
@@ -51,15 +52,13 @@ class FoldersView(QWidget):
         super().__init__(parent)
         self.container = container
         self._pool = QThreadPool.globalInstance()
-        # Ensure pool has plenty of threads so Photo indexing, Doc indexing, and Re-sync never block each other
-        if self._pool.maxThreadCount() < 4:
-            self._pool.setMaxThreadCount(4)
+        # Allow multiple dropped folders to run Photo + Document indexing simultaneously
+        if self._pool.maxThreadCount() < 8:
+            self._pool.setMaxThreadCount(8)
 
-        # Independent worker queues & active slots (Photos never wait for Docs, Docs never wait for Photos)
-        self._photo_queue: deque[str] = deque()
-        self._doc_queue: deque[str] = deque()
-        self._photo_worker = None
-        self._doc_worker = None
+        # Active multi-threaded worker sets (supports simultaneous multi-folder indexing)
+        self._active_photo_workers: set = set()
+        self._active_doc_workers: set = set()
         self._reconcile_worker = None
         self._last_root_counts: tuple[int, int] = (-1, -1)
 
@@ -70,16 +69,16 @@ class FoldersView(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 22, 28, 22)
-        layout.setSpacing(16)
+        layout.setSpacing(14)
 
         # Top header
         hdr = QHBoxLayout()
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
-        title = QLabel("Indexed Folders")
+        title = QLabel("Folder Watch 🔍")
         title.setObjectName("PageTitle")
         sub = QLabel(
-            "Photo folders and Document/OCR folders run on independent parallel workers so neither blocks the other."
+            "Drop one or more folders — images go to Visual Search and documents go to text & OCR simultaneously."
         )
         sub.setObjectName("PageSubtitle")
         title_col.addWidget(title)
@@ -92,7 +91,7 @@ class FoldersView(QWidget):
         hdr.addWidget(self._btn_resync)
         layout.addLayout(hdr)
 
-        # Top info banner (for global notices like re-sync or drop hints)
+        # Top info / error banner
         self._banner = QFrame()
         self._banner.setObjectName("InfoBanner")
         banner_lay = QHBoxLayout(self._banner)
@@ -103,28 +102,31 @@ class FoldersView(QWidget):
         self._banner.hide()
         layout.addWidget(self._banner)
 
-        # Two side-by-side panels: Photos (left) | Documents & OCR (right)
-        cols = QHBoxLayout()
-        cols.setSpacing(16)
+        # Unified single-sink card
+        card = QFrame()
+        card.setProperty("class", "panelCard")
+        c_lay = QVBoxLayout(card)
+        c_lay.setContentsMargins(18, 16, 18, 16)
+        c_lay.setSpacing(12)
 
-        # --- Left: Photo Folders ---
-        photo_card = QFrame()
-        photo_card.setProperty("class", "panelCard")
-        p_lay = QVBoxLayout(photo_card)
-        p_lay.setContentsMargins(16, 16, 16, 16)
-        p_lay.setSpacing(10)
-
-        p_hdr = QHBoxLayout()
-        p_title = QLabel("Photo Folders (Visual Search)")
-        p_title.setObjectName("SectionHeading")
+        # Live counts header
+        counts_hdr = QHBoxLayout()
+        w_title = QLabel("Watched Folders")
+        w_title.setObjectName("SectionHeading")
         self._photo_count_lbl = QLabel("0 photos")
         self._photo_count_lbl.setObjectName("MutedNote")
-        p_hdr.addWidget(p_title)
-        p_hdr.addStretch(1)
-        p_hdr.addWidget(self._photo_count_lbl)
-        p_lay.addLayout(p_hdr)
+        sep_lbl = QLabel("•")
+        sep_lbl.setObjectName("MutedNote")
+        self._doc_count_lbl = QLabel("0 docs • 0 chunks")
+        self._doc_count_lbl.setObjectName("MutedNote")
+        counts_hdr.addWidget(w_title)
+        counts_hdr.addStretch(1)
+        counts_hdr.addWidget(self._photo_count_lbl)
+        counts_hdr.addWidget(sep_lbl)
+        counts_hdr.addWidget(self._doc_count_lbl)
+        c_lay.addLayout(counts_hdr)
 
-        # Per-panel live Photo progress strip + independent Pause/Resume
+        # Independent live Photo progress strip + Pause/Resume
         self._photo_prog_wrap = QWidget()
         pp_lay = QVBoxLayout(self._photo_prog_wrap)
         pp_lay.setContentsMargins(0, 0, 0, 0)
@@ -145,58 +147,9 @@ class FoldersView(QWidget):
         pp_lay.addLayout(pp_top)
         pp_lay.addWidget(self._photo_prog_bar)
         self._photo_prog_wrap.hide()
-        p_lay.addWidget(self._photo_prog_wrap)
+        c_lay.addWidget(self._photo_prog_wrap)
 
-        self._photo_drop = FolderDropZone(
-            "Drag & drop photo folders here",
-            "JPG, PNG, WEBP, HEIC — runs in its own parallel worker",
-            compact=True,
-        )
-        self._photo_drop.folders_dropped.connect(lambda dirs: self.enqueue_folders(dirs, "photos"))
-        self._photo_drop.non_folder_dropped.connect(
-            lambda: self._show_banner("Please drop a folder (not an individual file) to add it to Photos.")
-        )
-        p_lay.addWidget(self._photo_drop)
-
-        self._folder_icon = make_folder_icon(30)
-
-        self._photo_list = QListWidget()
-        self._photo_list.setProperty("class", "folderList")
-        self._photo_list.setIconSize(QSize(28, 28))
-        self._photo_list.setSpacing(3)
-        self._photo_list.itemDoubleClicked.connect(self._on_folder_double_clicked)
-        p_lay.addWidget(self._photo_list, 1)
-
-        p_btns = QHBoxLayout()
-        btn_add_p = QPushButton("+ Add Photo Folder")
-        btn_add_p.setProperty("class", "primaryBtn")
-        btn_add_p.clicked.connect(lambda: self._pick_folder("photos"))
-        btn_rm_p = QPushButton("Remove Selected")
-        btn_rm_p.setProperty("class", "dangerBtn")
-        btn_rm_p.clicked.connect(self._remove_photo_root)
-        p_btns.addWidget(btn_add_p)
-        p_btns.addStretch(1)
-        p_btns.addWidget(btn_rm_p)
-        p_lay.addLayout(p_btns)
-
-        # --- Right: Document & OCR Folders ---
-        doc_card = QFrame()
-        doc_card.setProperty("class", "panelCard")
-        d_lay = QVBoxLayout(doc_card)
-        d_lay.setContentsMargins(16, 16, 16, 16)
-        d_lay.setSpacing(10)
-
-        d_hdr = QHBoxLayout()
-        d_title = QLabel("Document & OCR Folders")
-        d_title.setObjectName("SectionHeading")
-        self._doc_count_lbl = QLabel("0 docs • 0 chunks")
-        self._doc_count_lbl.setObjectName("MutedNote")
-        d_hdr.addWidget(d_title)
-        d_hdr.addStretch(1)
-        d_hdr.addWidget(self._doc_count_lbl)
-        d_lay.addLayout(d_hdr)
-
-        # Per-panel live Document progress strip + independent Pause/Resume
+        # Independent live Document progress strip + Pause/Resume
         self._doc_prog_wrap = QWidget()
         dp_lay = QVBoxLayout(self._doc_prog_wrap)
         dp_lay.setContentsMargins(0, 0, 0, 0)
@@ -217,100 +170,126 @@ class FoldersView(QWidget):
         dp_lay.addLayout(dp_top)
         dp_lay.addWidget(self._doc_prog_bar)
         self._doc_prog_wrap.hide()
-        d_lay.addWidget(self._doc_prog_wrap)
+        c_lay.addWidget(self._doc_prog_wrap)
 
-        self._doc_drop = FolderDropZone(
-            "Drag & drop document folders here",
-            "PDF, DOCX, TXT, MD, CSV & scans — runs in its own parallel worker",
+        # Single unified Drag-IN sink
+        self._drop_zone = FolderDropZone(
+            "Drag & drop folders here to watch & index",
+            "Images → Visual Photo Search  •  PDF, DOCX, TXT, CSV & scans → Documents (multi-threaded)",
             compact=True,
         )
-        self._doc_drop.folders_dropped.connect(lambda dirs: self.enqueue_folders(dirs, "docs"))
-        self._doc_drop.non_folder_dropped.connect(
-            lambda: self._show_banner("Please drop a folder (not an individual file) to add it to Documents & OCR.")
+        self._drop_zone.folders_dropped.connect(lambda dirs: self.enqueue_folders(dirs, "both"))
+        self._drop_zone.non_folder_dropped.connect(
+            lambda: self._show_banner("Please drop a folder (not an individual file) to watch and index it.")
         )
-        d_lay.addWidget(self._doc_drop)
+        c_lay.addWidget(self._drop_zone)
 
-        self._doc_list = QListWidget()
-        self._doc_list.setProperty("class", "folderList")
-        self._doc_list.setIconSize(QSize(28, 28))
-        self._doc_list.setSpacing(3)
-        self._doc_list.itemDoubleClicked.connect(self._on_folder_double_clicked)
-        d_lay.addWidget(self._doc_list, 1)
+        self._folder_icon = make_folder_icon(30)
 
-        d_btns = QHBoxLayout()
-        btn_add_d = QPushButton("+ Add Document Folder")
-        btn_add_d.setProperty("class", "primaryBtn")
-        btn_add_d.clicked.connect(lambda: self._pick_folder("docs"))
-        btn_rm_d = QPushButton("Remove Selected")
-        btn_rm_d.setProperty("class", "dangerBtn")
-        btn_rm_d.clicked.connect(self._remove_doc_root)
-        d_btns.addWidget(btn_add_d)
-        d_btns.addStretch(1)
-        d_btns.addWidget(btn_rm_d)
-        d_lay.addLayout(d_btns)
+        self._folder_list = QListWidget()
+        self._folder_list.setProperty("class", "folderList")
+        self._folder_list.setIconSize(QSize(28, 28))
+        self._folder_list.setSpacing(3)
+        self._folder_list.itemDoubleClicked.connect(self._on_folder_double_clicked)
+        c_lay.addWidget(self._folder_list, 1)
 
-        cols.addWidget(photo_card, 1)
-        cols.addWidget(doc_card, 1)
-        layout.addLayout(cols, 1)
+        # Action bar
+        btns = QHBoxLayout()
+        btn_add = QPushButton("+ Add Folder")
+        btn_add.setProperty("class", "primaryBtn")
+        btn_add.clicked.connect(self._pick_folder)
+        btn_rm = QPushButton("Remove Selected")
+        btn_rm.setProperty("class", "dangerBtn")
+        btn_rm.clicked.connect(self._remove_selected_folder)
+        btns.addWidget(btn_add)
+        btns.addStretch(1)
+        btns.addWidget(btn_rm)
+        c_lay.addLayout(btns)
 
+        layout.addWidget(card, 1)
         self.refresh_lists()
 
     def _show_banner(self, text: str, *, is_error: bool = False) -> None:
         self._banner_text.setText(text)
         self._banner.setProperty("error", is_error)
-        self._banner_text.setProperty("error", is_error)
         self._banner.style().unpolish(self._banner)
         self._banner.style().polish(self._banner)
+        self._banner_text.setProperty("error", is_error)
         self._banner_text.style().unpolish(self._banner_text)
         self._banner_text.style().polish(self._banner_text)
-        self._banner.setVisible(bool(text))
+        self._banner.show()
 
-    def show_error(self, text: str) -> None:
-        self._show_banner(text, is_error=True)
+    def show_error(self, message: str) -> None:
+        self._show_banner(message, is_error=True)
 
     def _emit_busy_state(self) -> None:
-        parts: list[str] = []
-        if self._photo_worker is not None:
-            parts.append("Photos")
-        if self._doc_worker is not None:
-            parts.append("Docs")
-        if self._reconcile_worker is not None:
-            parts.append("Re-sync")
+        photo_busy = bool(self._active_photo_workers)
+        doc_busy = bool(self._active_doc_workers)
+        rec_busy = self._reconcile_worker is not None
 
-        if parts:
-            self.busy_changed.emit(True, f"Indexing {' & '.join(parts)}...")
-            if not self._progress_timer.isActive():
-                self._progress_timer.start()
+        if rec_busy:
+            self.busy_changed.emit(True, "Re-syncing...")
+        elif photo_busy and doc_busy:
+            self.busy_changed.emit(True, "Indexing Photos & Docs...")
+        elif photo_busy:
+            self.busy_changed.emit(True, "Indexing Photos...")
+        elif doc_busy:
+            self.busy_changed.emit(True, "Indexing Docs...")
         else:
-            self._progress_timer.stop()
             self.busy_changed.emit(False, "Ready")
 
-    def _make_folder_item(self, root_id: int, raw_path: str) -> QListWidgetItem:
-        p = Path(raw_path)
-        display_name = p.name or raw_path
+        if photo_busy or doc_busy or rec_busy:
+            if not self._progress_timer.isActive():
+                self._progress_timer.start()
+        elif self._progress_timer.isActive():
+            self._progress_timer.stop()
+
+    def _make_folder_item(
+        self,
+        path_str: str,
+        photo_root_id: int | None,
+        doc_root_id: int | None,
+    ) -> QListWidgetItem:
+        p = Path(path_str)
+        display_name = p.name or path_str
         item = QListWidgetItem(self._folder_icon, display_name)
-        item.setData(Qt.ItemDataRole.UserRole, root_id)
-        item.setData(_PATH_ROLE, raw_path)
-        item.setToolTip(f"{raw_path}\nDouble-click to open in File Explorer")
+        item.setData(_PATH_ROLE, path_str)
+        item.setData(_IDS_ROLE, (photo_root_id, doc_root_id))
+        item.setToolTip(f"{path_str}\nDouble-click to open in Windows File Explorer")
+        item.setSizeHint(QSize(0, 42))
         return item
 
     def _on_folder_double_clicked(self, item: QListWidgetItem) -> None:
-        folder_path = str(item.data(_PATH_ROLE) or "")
-        if folder_path and not open_folder_in_explorer(folder_path):
-            self.show_error(f"Folder no longer exists on disk: {folder_path}")
+        path_str = item.data(_PATH_ROLE)
+        if not path_str:
+            return
+        try:
+            if not open_folder_in_explorer(str(path_str)):
+                self.show_error(f"Folder no longer exists on disk: {path_str}")
+        except Exception as exc:
+            logger.exception("Failed to open folder in Explorer: %s", path_str)
+            self.show_error(f"Could not open folder in Explorer: {exc}")
 
     def refresh_lists(self) -> None:
         photo_roots = self.container.root_repo.list_roots()
         doc_roots = self.container.doc_root_repo.list_roots()
         self._last_root_counts = (len(photo_roots), len(doc_roots))
 
-        self._photo_list.clear()
+        # Merge photo + doc roots by normalized path so each watched folder appears once
+        merged: dict[str, list] = {}  # norm_path -> [display_path, photo_id, doc_id]
         for r in photo_roots:
-            self._photo_list.addItem(self._make_folder_item(r.id, r.path))
-
-        self._doc_list.clear()
+            key = os.path.normcase(r.path)
+            entry = merged.setdefault(key, [r.path, None, None])
+            entry[1] = r.id
         for r in doc_roots:
-            self._doc_list.addItem(self._make_folder_item(r.id, r.path))
+            key = os.path.normcase(r.path)
+            entry = merged.setdefault(key, [r.path, None, None])
+            entry[2] = r.id
+
+        self._folder_list.clear()
+        for key in sorted(merged.keys()):
+            path_str, p_id, d_id = merged[key]
+            self._folder_list.addItem(self._make_folder_item(path_str, p_id, d_id))
 
         self._update_count_labels()
 
@@ -321,7 +300,8 @@ class FoldersView(QWidget):
         photos = p_status.total_indexed_files
         photo_paused = self.container.pipeline.is_paused
         self._btn_pause_photos.setText("Resume" if photo_paused else "Pause")
-        if self._photo_worker is not None or p_status.current_file or p_status.queued > 0:
+        n_photo_workers = len(self._active_photo_workers)
+        if n_photo_workers > 0 or p_status.current_file or p_status.queued > 0:
             self._photo_count_lbl.setText(
                 f"{photos} photo{'s' if photos != 1 else ''} • {p_status.processed} processed"
             )
@@ -331,8 +311,9 @@ class FoldersView(QWidget):
                 self._photo_prog_bar.setValue(0)
             else:
                 cur_name = Path(p_status.current_file).name if p_status.current_file else "Scanning..."
-                self._photo_prog_lbl.setText(f"Indexing Photos: {cur_name} ({photos} indexed)")
-                self._photo_prog_bar.setRange(0, 0)  # Smooth indeterminate pulse while scanning photos
+                folder_note = f" • {n_photo_workers} folders" if n_photo_workers > 1 else ""
+                self._photo_prog_lbl.setText(f"Indexing Photos: {cur_name} ({photos} indexed{folder_note})")
+                self._photo_prog_bar.setRange(0, 0)
             self._photo_prog_wrap.show()
         else:
             self._photo_count_lbl.setText(f"{photos} photo{'s' if photos != 1 else ''}")
@@ -342,7 +323,9 @@ class FoldersView(QWidget):
         chunks = d_status.total_chunks
         doc_paused = self.container.doc_pipeline.is_paused
         self._btn_pause_docs.setText("Resume" if doc_paused else "Pause")
-        if self._doc_worker is not None or d_status.indexing:
+        n_doc_workers = len(self._active_doc_workers)
+        if n_doc_workers > 0 or d_status.indexing:
+            folder_note = f" • {n_doc_workers} folders" if n_doc_workers > 1 else ""
             if d_status.total_to_index > 0:
                 self._doc_count_lbl.setText(
                     f"{docs} doc{'s' if docs != 1 else ''} • {chunks} chunks ({d_status.processed}/{d_status.total_to_index})"
@@ -351,12 +334,12 @@ class FoldersView(QWidget):
                 self._doc_prog_bar.setValue(min(d_status.processed, d_status.total_to_index))
                 if doc_paused:
                     self._doc_prog_lbl.setText(
-                        f"Paused — Docs ({d_status.processed}/{d_status.total_to_index}) • {chunks} chunks"
+                        f"Paused — Documents ({d_status.processed}/{d_status.total_to_index}) • {chunks} chunks"
                     )
                 else:
                     cur_name = Path(d_status.current_file).name if d_status.current_file else "Processing..."
                     self._doc_prog_lbl.setText(
-                        f"Indexing Docs ({d_status.processed}/{d_status.total_to_index}): {cur_name} • {chunks} chunks"
+                        f"Indexing Documents ({d_status.processed}/{d_status.total_to_index}): {cur_name} • {chunks} chunks{folder_note}"
                     )
             else:
                 self._doc_count_lbl.setText(
@@ -365,10 +348,10 @@ class FoldersView(QWidget):
                 if doc_paused:
                     self._doc_prog_bar.setRange(0, 1)
                     self._doc_prog_bar.setValue(0)
-                    self._doc_prog_lbl.setText("Paused — Documents & OCR")
+                    self._doc_prog_lbl.setText("Paused — Documents")
                 else:
                     self._doc_prog_bar.setRange(0, 0)
-                    self._doc_prog_lbl.setText("Scanning document folder...")
+                    self._doc_prog_lbl.setText(f"Scanning documents...{folder_note}")
             self._doc_prog_wrap.show()
         else:
             self._doc_count_lbl.setText(
@@ -376,10 +359,9 @@ class FoldersView(QWidget):
             )
             self._doc_prog_wrap.hide()
 
-        # Keep live polling active whenever EITHER manual workers OR startup reconciliation is indexing
         any_bg_active = (
-            self._photo_worker is not None
-            or self._doc_worker is not None
+            n_photo_workers > 0
+            or n_doc_workers > 0
             or self._reconcile_worker is not None
             or bool(d_status.indexing)
             or bool(p_status.current_file)
@@ -405,7 +387,6 @@ class FoldersView(QWidget):
         self._update_count_labels()
 
     def _poll_live_progress(self) -> None:
-        # Refresh folder lists automatically as soon as a newly started worker registers its root
         cur_counts = (
             len(self.container.root_repo.list_roots()),
             len(self.container.doc_root_repo.list_roots()),
@@ -416,127 +397,109 @@ class FoldersView(QWidget):
             self._update_count_labels()
         self.counts_changed.emit()
 
-    def _pick_folder(self, kind: Literal["photos", "docs"]) -> None:
-        title = "Select Photo Folder" if kind == "photos" else "Select Document & OCR Folder"
-        folder = QFileDialog.getExistingDirectory(self, title)
+    def _pick_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Select Folder to Watch")
         if folder:
-            self.enqueue_folders([folder], kind)
+            self.enqueue_folders([folder], "both")
 
-    def enqueue_folders(self, folders: list[str], kind: Literal["photos", "docs"]) -> None:
-        """Queue folders onto their own independent worker lane (Photos and Docs run in parallel)."""
-        if kind == "photos":
-            for f in folders:
-                self._photo_queue.append(f)
-            if self._photo_worker is None:
-                self._start_next_photo()
-        else:
-            for f in folders:
-                self._doc_queue.append(f)
-            if self._doc_worker is None:
-                self._start_next_doc()
-
-    def _start_next_photo(self) -> None:
-        if not self._photo_queue:
-            self._photo_worker = None
-            self._update_count_labels()
-            self._emit_busy_state()
+    def enqueue_folders(
+        self,
+        folders: list[str],
+        kind: Literal["both", "photos", "docs"] = "both",
+    ) -> None:
+        """Launch multi-threaded Photo and/or Document workers for all dropped folders simultaneously."""
+        if not folders:
             return
-        folder = self._photo_queue.popleft()
+        for folder in folders:
+            if kind in ("both", "photos"):
+                self._launch_photo_worker(folder)
+            if kind in ("both", "docs"):
+                self._launch_doc_worker(folder)
+        self._update_count_labels()
+        self._emit_busy_state()
+
+    def _launch_photo_worker(self, folder: str) -> None:
+        worker = make_qt_index_worker(self.container, folder, "photos")
+        self._active_photo_workers.add(worker)
+        worker.signals.finished.connect(lambda k, s, w=worker: self._on_photo_done(w, k, s))
+        worker.signals.failed.connect(lambda err, w=worker: self._on_photo_failed(w, err))
         self._photo_prog_lbl.setText(f"Starting photo index: {Path(folder).name}...")
         self._photo_prog_bar.setRange(0, 0)
         self._photo_prog_wrap.show()
-
-        worker = make_qt_index_worker(self.container, folder, "photos")
-        self._photo_worker = worker
-        worker.signals.finished.connect(self._on_photo_done)
-        worker.signals.failed.connect(self._on_photo_failed)
-        self._emit_busy_state()
         self._pool.start(worker)
 
-    def _start_next_doc(self) -> None:
-        if not self._doc_queue:
-            self._doc_worker = None
-            self._update_count_labels()
-            self._emit_busy_state()
-            return
-        folder = self._doc_queue.popleft()
+    def _launch_doc_worker(self, folder: str) -> None:
+        worker = make_qt_index_worker(self.container, folder, "docs")
+        self._active_doc_workers.add(worker)
+        worker.signals.finished.connect(lambda k, s, w=worker: self._on_doc_done(w, k, s))
+        worker.signals.failed.connect(lambda err, w=worker: self._on_doc_failed(w, err))
         self._doc_prog_lbl.setText(f"Starting document index: {Path(folder).name}...")
         self._doc_prog_bar.setRange(0, 0)
         self._doc_prog_wrap.show()
-
-        worker = make_qt_index_worker(self.container, folder, "docs")
-        self._doc_worker = worker
-        worker.signals.finished.connect(self._on_doc_done)
-        worker.signals.failed.connect(self._on_doc_failed)
-        self._emit_busy_state()
         self._pool.start(worker)
 
-    def _on_photo_done(self, _kind: str, summary: dict) -> None:
-        self._photo_worker = None
+    def _on_photo_done(self, worker, _kind: str, summary: dict) -> None:
+        self._active_photo_workers.discard(worker)
         self.container.monitor.sync_roots()
         indexed = summary.get("indexed", 0)
         skipped = summary.get("skipped", 0)
         self._show_banner(f"Photo indexing complete — {indexed} new, {skipped} unchanged.")
         self.refresh_lists()
         self.counts_changed.emit()
-        self._start_next_photo()
+        self._emit_busy_state()
 
-    def _on_photo_failed(self, err: str) -> None:
-        self._photo_worker = None
+    def _on_photo_failed(self, worker, err: str) -> None:
+        self._active_photo_workers.discard(worker)
         logger.error("Photo indexing failed: %s", err)
         self.show_error(f"Photo indexing failed: {err}")
-        self._start_next_photo()
+        self._update_count_labels()
+        self._emit_busy_state()
 
-    def _on_doc_done(self, _kind: str, summary: dict) -> None:
-        self._doc_worker = None
+    def _on_doc_done(self, worker, _kind: str, summary: dict) -> None:
+        self._active_doc_workers.discard(worker)
         indexed = summary.get("indexed", 0)
         skipped = summary.get("skipped", 0)
         failed = summary.get("failed", 0)
         if failed > 0:
             self.show_error(
-                f"Document & OCR indexing finished with {failed} failed file(s) ({indexed} indexed, {skipped} unchanged)."
+                f"Document indexing finished with {failed} failed file(s) ({indexed} indexed, {skipped} unchanged)."
             )
         else:
             self._show_banner(
-                f"Document & OCR indexing complete — {indexed} indexed, {skipped} unchanged."
+                f"Document indexing complete — {indexed} indexed, {skipped} unchanged."
             )
         self.refresh_lists()
         self.counts_changed.emit()
-        self._start_next_doc()
+        self._emit_busy_state()
 
-    def _on_doc_failed(self, err: str) -> None:
-        self._doc_worker = None
+    def _on_doc_failed(self, worker, err: str) -> None:
+        self._active_doc_workers.discard(worker)
         logger.error("Document indexing failed: %s", err)
         self.show_error(f"Document indexing failed: {err}")
-        self._start_next_doc()
+        self._update_count_labels()
+        self._emit_busy_state()
 
-    def _remove_photo_root(self) -> None:
-        item = self._photo_list.currentItem()
+    def _remove_selected_folder(self) -> None:
+        item = self._folder_list.currentItem()
         if item is None:
             return
-        root_id = int(item.data(Qt.ItemDataRole.UserRole))
-        self.container.pipeline.cancel_root(root_id)
-        self.container.root_repo.remove_root(root_id, purge_files=True)
-        self.container.monitor.sync_roots()
+        ids = item.data(_IDS_ROLE) or (None, None)
+        photo_id, doc_id = ids
+        if photo_id is not None:
+            self.container.pipeline.cancel_root(int(photo_id))
+            self.container.root_repo.remove_root(int(photo_id), purge_files=True)
+            self.container.monitor.sync_roots()
+        if doc_id is not None:
+            self.container.doc_pipeline.remove_root(int(doc_id))
         self.refresh_lists()
         self.counts_changed.emit()
-        self._show_banner("Removed photo folder and stopped any active indexing for it.")
-
-    def _remove_doc_root(self) -> None:
-        item = self._doc_list.currentItem()
-        if item is None:
-            return
-        root_id = int(item.data(Qt.ItemDataRole.UserRole))
-        self.container.doc_pipeline.remove_root(root_id)
-        self.refresh_lists()
-        self.counts_changed.emit()
-        self._show_banner("Removed document folder and cleaned up its index entries.")
+        self._show_banner("Removed watched folder and cleaned up its photo & document index entries.")
 
     def reconcile_all(self) -> None:
         if self._reconcile_worker is not None:
             return
         self._btn_resync.setEnabled(False)
-        self._show_banner("Re-syncing Photo and Document folders in parallel...")
+        self._show_banner("Re-syncing watched folders in parallel...")
         worker = make_qt_reconcile_worker(self.container)
         self._reconcile_worker = worker
         worker.signals.finished.connect(self._on_reconcile_done)
@@ -549,7 +512,7 @@ class FoldersView(QWidget):
         self._btn_resync.setEnabled(True)
         self.refresh_lists()
         self.counts_changed.emit()
-        self._show_banner("All folders are up to date.")
+        self._show_banner("All watched folders are up to date.")
         self._emit_busy_state()
 
     def _on_reconcile_failed(self, err: str) -> None:

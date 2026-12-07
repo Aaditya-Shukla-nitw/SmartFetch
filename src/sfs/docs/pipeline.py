@@ -49,6 +49,7 @@ class DocIndexingPipeline:
         self.ocr_backend = ocr_backend
         self.text_embedder = text_embedder
         self._lock = threading.Lock()
+        self._active_runs = 0
         self._indexing = False
         self._current_file: str | None = None
         self._processed = 0
@@ -142,10 +143,12 @@ class DocIndexingPipeline:
         }
 
         with self._lock:
+            self._active_runs += 1
             self._indexing = True
-            self._processed = 0
-            self._total_to_index = len(files)
-            self._current_file = None
+            self._total_to_index += len(files)
+            if self._active_runs == 1:
+                self._processed = 0
+                self._current_file = None
 
         try:
             for idx, fpath in enumerate(files, start=1):
@@ -164,18 +167,25 @@ class DocIndexingPipeline:
                     outcome = "failed"
                     summary["failed"] += 1
                 finally:
-                    self._processed = idx
+                    with self._lock:
+                        self._processed += 1
                     if on_progress:
                         on_progress(idx, len(files), fpath, outcome)
         finally:
-            self._indexing = False
-            self._current_file = None
-            self._total_to_index = 0
             if self.is_root_cancelled(root_rec.id):
                 # Clean up any chunks committed right as the folder was deleted
                 self.doc_repo.delete_files_for_root(root_rec.id)
                 self.doc_repo.gc_all_orphan_contents()
-            if self.settings.low_memory_mode:
+            should_unload = False
+            with self._lock:
+                self._active_runs = max(0, self._active_runs - 1)
+                if self._active_runs == 0:
+                    self._indexing = False
+                    self._current_file = None
+                    self._total_to_index = 0
+                    self._processed = 0
+                    should_unload = self.settings.low_memory_mode
+            if should_unload:
                 self.text_embedder.unload()
 
         return summary
