@@ -1,6 +1,6 @@
 [project]
 name = "nextgen-sfs"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Local, privacy-first visual semantic image search & file system backend"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
@@ -36,6 +36,9 @@ dev = [
     "httpx>=0.27.0",
     "ruff>=0.8.0",
 ]
+packaging = [
+    "pyinstaller>=6.10.0",
+]
 
 [project.scripts]
 sfs = "sfs.cli:app"
@@ -43,6 +46,9 @@ sfs = "sfs.cli:app"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/sfs/__version__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sfs"]

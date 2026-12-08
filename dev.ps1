@@ -8,10 +8,12 @@
     .\dev.ps1 run   # Launch SmartVault desktop app
     .\dev.ps1 snap  # Capture UI snapshots into .tmp_snapshots/ (add --native or --real)
     .\dev.ps1 smoke # Sample 3 random real images + 2 real docs from local index & verify real queries
+    .\dev.ps1 icons # Regenerate Windows .ico and MSIX PNGs from packaging/assets/app_icon.svg
+    .\dev.ps1 build # Build standalone Windows app bundle into dist/<AppName>/
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("ui", "test", "lint", "run", "snap", "smoke")]
+    [ValidateSet("ui", "test", "lint", "run", "snap", "smoke", "icons", "build")]
     [string]$Task = "ui",
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -57,6 +59,16 @@ switch ($Task) {
     }
     "smoke" {
         & $Python (Join-Path $PSScriptRoot "scripts\real_library_smoke.py") @ExtraArgs
+        exit $LASTEXITCODE
+    }
+    "icons" {
+        & $Python (Join-Path $PSScriptRoot "scripts\generate_icons.py") @ExtraArgs
+        exit $LASTEXITCODE
+    }
+    "build" {
+        & $Python (Join-Path $PSScriptRoot "scripts\generate_icons.py")
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $Python -m PyInstaller --noconfirm --clean (Join-Path $PSScriptRoot "packaging\smartvault.spec") @ExtraArgs
         exit $LASTEXITCODE
     }
 }

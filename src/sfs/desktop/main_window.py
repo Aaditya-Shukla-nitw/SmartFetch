@@ -11,12 +11,15 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from sfs.__version__ import APP_NAME, __version__
 from sfs.container import SfsContainer
+from sfs.desktop.about_dialog import AboutDialog
 from sfs.desktop.design import (
     COLORS,
     SPACE,
@@ -243,8 +246,8 @@ class SmartVaultWindow(QMainWindow):
         brand_row.setSpacing(SPACE.sm + 2)
         brand_icon = QLabel()
         brand_icon.setPixmap(make_app_icon().pixmap(24, 24))
-        brand_icon.setAccessibleName("SmartVault logo")
-        self._brand_title = QLabel("SmartVault")
+        brand_icon.setAccessibleName(f"{APP_NAME} logo")
+        self._brand_title = QLabel(APP_NAME)
         self._brand_title.setObjectName("BrandTitle")
         brand_row.addWidget(brand_icon)
         brand_row.addWidget(self._brand_title)
@@ -306,7 +309,7 @@ class SmartVaultWindow(QMainWindow):
         c_lay = QHBoxLayout(crumb_box)
         c_lay.setContentsMargins(SPACE.md, SPACE.xs, SPACE.md, SPACE.xs)
         c_lay.setSpacing(SPACE.sm)
-        root_lbl = QLabel("SmartVault")
+        root_lbl = QLabel(APP_NAME)
         root_lbl.setObjectName("BreadcrumbRoot")
         chevron = QLabel()
         chevron.setPixmap(fluent_pixmap("arrow_right", color=COLORS.text_secondary, size=12))
@@ -319,6 +322,20 @@ class SmartVaultWindow(QMainWindow):
         c_lay.addStretch(1)
 
         self._status_pill = StatusBadge("Warming up...", state="loading")
+        self._about_btn = QPushButton(f"v{__version__}")
+        self._about_btn.setObjectName("AboutVersionButton")
+        self._about_btn.setFixedHeight(32)
+        self._about_btn.setStyleSheet(
+            f"QPushButton#AboutVersionButton {{"
+            f" background: {COLORS.surface}; color: {COLORS.text_secondary};"
+            f" border: 1px solid {COLORS.border}; border-radius: 8px;"
+            f" padding: 0 10px; font-weight: 600; font-size: 12px; }}"
+            f"QPushButton#AboutVersionButton:hover {{"
+            f" background: {COLORS.bg}; color: {COLORS.text_primary}; }}"
+        )
+        self._about_btn.setToolTip(f"About {APP_NAME}, Logs & Updates")
+        self._about_btn.setAccessibleName(f"About {APP_NAME}")
+        self._about_btn.clicked.connect(self.show_about_dialog)
 
         tb_lay.addWidget(self._btn_back)
         tb_lay.addWidget(self._btn_fwd)
@@ -326,7 +343,12 @@ class SmartVaultWindow(QMainWindow):
         tb_lay.addWidget(crumb_box, 1)
         tb_lay.addSpacing(SPACE.sm)
         tb_lay.addWidget(self._status_pill)
+        tb_lay.addWidget(self._about_btn)
         return top_bar
+
+    def show_about_dialog(self) -> None:
+        dlg = AboutDialog(self.container.settings.data_dir, self)
+        dlg.exec()
 
     def _install_shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self._focus_search)

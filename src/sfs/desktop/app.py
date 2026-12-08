@@ -12,9 +12,16 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
+from sfs.__version__ import APP_NAME, APP_SLUG, __version__
 from sfs.config import Settings
 from sfs.container import SfsContainer
 from sfs.desktop.main_window import SmartVaultWindow
+from sfs.desktop.platform_win import (
+    SingleInstanceGuard,
+    configure_file_logging,
+    load_app_icon,
+    set_windows_app_id,
+)
 from sfs.desktop.workers import IdleModelManager, shutdown_indexing_workers
 
 logger = logging.getLogger(__name__)
@@ -101,11 +108,24 @@ def install_sigint_quit(
 
 def run_smartvault_window(data_dir: Path | None = None) -> int:
     """Launch the standalone resizable SmartVault PySide6 Desktop Window."""
+    set_windows_app_id()
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName("SmartVault")
+    app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(__version__)
     app.setQuitOnLastWindowClosed(True)
+    app_icon = load_app_icon()
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
 
     settings = Settings(data_dir=data_dir) if data_dir else Settings()
+    settings.ensure_dirs()
+    configure_file_logging(settings.data_dir)
+
+    instance_guard = SingleInstanceGuard(f"{APP_SLUG}-{abs(hash(str(settings.data_dir.resolve())))}")
+    if not instance_guard.try_acquire():
+        logger.info("Another %s instance is already running; focused existing window.", APP_NAME)
+        return 0
+
     container = SfsContainer(settings=settings)
     idle_mgr = IdleModelManager(container, idle_seconds=settings.idle_unload_seconds)
 
@@ -120,6 +140,15 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
 
     bridge = _StartupBridge()
     window = SmartVaultWindow(container, idle_mgr)
+    if not app_icon.isNull():
+        window.setWindowIcon(app_icon)
+
+    def _bring_to_front() -> None:
+        window.showNormal()
+        window.raise_()
+        window.activateWindow()
+
+    instance_guard.activate_requested.connect(_bring_to_front)
     bridge.ready.connect(lambda: (window.set_engine_ready(True), window.refresh_counts()))
     bridge.warmup_failed.connect(window.set_engine_error)
     bridge.reconciled.connect(lambda: (window.refresh_counts(), window.folders_view.refresh_lists()))
@@ -212,6 +241,7 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
     try:
         code = app.exec()
     finally:
+        instance_guard.release()
         sig_timer.stop()
         idle_timer.stop()
         window.find_view.shutdown()
