@@ -95,6 +95,8 @@ class SfsContainer:
             search_repo=self.search_repo,
             vision_embedder=self.vision_embedder,
             candidate_pool=self.settings.binary_candidate_pool,
+            min_similarity=self.settings.vision_min_similarity,
+            relative_dropoff=self.settings.vision_relative_dropoff,
         )
 
         # Separate Documents & OCR subsystem

@@ -48,12 +48,15 @@ logger = logging.getLogger(__name__)
 
 ViewLayoutMode = Literal["list", "grid"]
 
-_MODE_TABS: list[tuple[SearchMode, str]] = [
-    ("all", "All (Side-by-Side)"),
-    ("documents", "Documents"),
-    ("images", "Images"),
-    ("pdf", "PDF"),
-    ("ocr", "Text (OCR)"),
+_MODE_TABS: list[tuple[SearchMode, str, str]] = [
+    ("all", "All", "Show Documents and Visual Images side by side"),
+    ("documents", "Documents", "Show real documents only (PDF, Word, PowerPoint, Text)"),
+    ("images", "Images", "Show visual photo matches only"),
+    ("pdf", "PDF", "Filter to PDF files (.pdf)"),
+    ("docx", "Word", "Filter to Word documents (.docx)"),
+    ("pptx", "PPT", "Filter to PowerPoint presentations (.pptx)"),
+    ("text", "Text", "Filter to plain text, notes, CSV, and JSON files"),
+    ("ocr", "OCR", "Filter to text extracted from screenshots and scanned images"),
 ]
 
 
@@ -81,6 +84,8 @@ def _doc_badge(doc_type: str, filename: str) -> tuple[str, str]:
         return ("PDF", "pdf")
     if doc_type == "docx" or ext == ".docx":
         return ("DOCX", "docx")
+    if doc_type == "pptx" or ext == ".pptx":
+        return ("PPT", "pptx")
     if doc_type == "image_ocr":
         return ("OCR", "ocr")
     return (ext.lstrip(".").upper() or "TXT", "text")
@@ -471,16 +476,17 @@ class FindView(QWidget):
 
         # --- Filter Tabs + List/Grid Toggle ---
         controls_row = QHBoxLayout()
-        controls_row.setSpacing(8)
+        controls_row.setSpacing(6)
 
         self._mode_buttons: dict[SearchMode, QPushButton] = {}
-        for mode_key, label in _MODE_TABS:
+        for mode_key, label, tooltip in _MODE_TABS:
             btn = QPushButton(label)
             btn.setProperty("class", "filterPill")
             btn.setCheckable(True)
             btn.setChecked(mode_key == self._mode)
             btn.setProperty("active", mode_key == self._mode)
             btn.setAccessibleName(f"Filter: {label}")
+            btn.setToolTip(tooltip)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.clicked.connect(lambda _checked=False, m=mode_key: self.set_mode(m))
             controls_row.addWidget(btn)
@@ -663,7 +669,7 @@ class FindView(QWidget):
             self._render_bundle(self._last_bundle)
 
     def _sync_panel_visibility(self) -> None:
-        show_docs = self._mode in ("all", "documents", "pdf", "ocr")
+        show_docs = self._mode in ("all", "documents", "pdf", "docx", "pptx", "text", "ocr")
         show_images = self._mode in ("all", "images")
         self._docs_panel.setVisible(show_docs)
         self._images_panel.setVisible(show_images)

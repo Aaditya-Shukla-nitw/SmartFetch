@@ -646,7 +646,7 @@ QPushButton.filterPill {{
     color: {c.text_body_muted};
     font-size: 13px;
     font-weight: 500;
-    padding: 6px 14px;
+    padding: 5px 11px;
 }}
 QPushButton.filterPill:hover {{
     background-color: {c.hover};
@@ -726,6 +726,11 @@ QLabel.typeBadge[kind="docx"] {{
     background-color: {c.primary_soft};
     border-color: {c.primary_border};
     color: {c.primary};
+}}
+QLabel.typeBadge[kind="pptx"] {{
+    background-color: {c.warning_soft};
+    border-color: {c.warning_border};
+    color: {c.warning};
 }}
 QLabel.typeBadge[kind="ocr"] {{
     background-color: {c.success_soft};

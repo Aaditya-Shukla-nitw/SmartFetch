@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from sfs.docs.embedder import TextEmbedder
-from sfs.docs.repository import DocRepository
+from sfs.docs.repository import DocRepository, extract_query_terms
 from sfs.docs.types import DocSearchResult
 
 _RRF_K = 60.0
@@ -60,6 +60,7 @@ class DocSearchEngine:
         *,
         limit: int = 15,
         doc_type: str | None = None,
+        exclude_doc_types: set[str] | None = None,
         path_prefix: str | None = None,
     ) -> list[DocSearchResult]:
         q = query.strip()
@@ -119,12 +120,8 @@ class DocSearchEngine:
             for t in re.findall(r"[A-Za-z0-9_-]{4,}", q)
             if any(ch.isdigit() for ch in t)
         ]
-        # Multi-term coverage boost when multiple query words appear in the same chunk
-        query_words = [
-            w.lower()
-            for w in re.findall(r"[A-Za-z0-9_]+", q)
-            if len(w) >= 2 or w.isdigit()
-        ]
+        # Multi-term coverage boost using meaningful content words (not stop words)
+        query_words = [w.lower() for w in extract_query_terms(q)]
         for entry in chunk_scores.values():
             lower_txt = entry["text"].lower()
             if code_tokens and any(tok in lower_txt for tok in code_tokens):
@@ -132,7 +129,7 @@ class DocSearchEngine:
             if len(query_words) >= 2:
                 matched = sum(1 for w in query_words if w in lower_txt)
                 if matched > 0:
-                    entry["rrf"] += 0.012 * (matched / len(query_words))
+                    entry["rrf"] += 0.015 * (matched / len(query_words))
 
         # Group by document (content_id), keeping the single best-scoring chunk/page per doc
         best_by_content: dict[int, dict[str, Any]] = {}
@@ -147,6 +144,7 @@ class DocSearchEngine:
 
         files_map = self.doc_repo.get_files_for_contents(list(best_by_content.keys()))
         norm_type = doc_type.strip().lower() if doc_type else None
+        norm_excluded = {t.strip().lower() for t in exclude_doc_types} if exclude_doc_types else set()
         norm_prefix = path_prefix.strip().lower() if path_prefix else None
 
         scored_results: list[DocSearchResult] = []
@@ -164,7 +162,10 @@ class DocSearchEngine:
 
             snippet = _build_snippet(entry["text"], q)
             for f in files:
-                if norm_type and f["doc_type"].lower() != norm_type:
+                f_type = f["doc_type"].lower()
+                if norm_type and f_type != norm_type:
+                    continue
+                if norm_excluded and f_type in norm_excluded:
                     continue
                 if norm_prefix and not f["path"].lower().startswith(norm_prefix):
                     continue
@@ -172,12 +173,12 @@ class DocSearchEngine:
                     continue
 
                 score = float(entry["rrf"])
-                # Filename boost: helps when a query matches the document's filename directly
+                # Filename boost: strongly rewards direct filename matches on meaningful terms
                 fname_lower = f["filename"].lower()
                 if query_words:
                     fname_hits = sum(1 for w in query_words if w in fname_lower)
                     if fname_hits > 0:
-                        score += 0.015 * (fname_hits / len(query_words))
+                        score += 0.030 * (fname_hits / len(query_words))
 
                 scored_results.append(
                     DocSearchResult(
@@ -197,4 +198,8 @@ class DocSearchEngine:
                 )
 
         scored_results.sort(key=lambda r: r.score, reverse=True)
+        # Drop weak tail noise when strong matches exist rather than padding to limit
+        if len(scored_results) > 1 and scored_results[0].score >= 0.030:
+            cutoff = scored_results[0].score * 0.52
+            scored_results = [r for r in scored_results if r.score >= cutoff]
         return scored_results[:limit]

@@ -2,14 +2,14 @@
 
 _Updated: 2026-12-08_
 
-- **Branch:** `feat/audit-phase2-find-preview` (Phase 2 complete, awaiting user Windows visual sign-off)
-- **Tests:** 70/70 desktop UI & geometry tests passed (`.\dev.ps1 ui`); real-library smoke passed (`seed=906379`)
+- **Branch:** `feat/search-relevance-and-file-tabs` (stacked on Phase 2; awaiting user check)
+- **Tests:** **100/100 passed** (`.\dev.ps1 test`), 0 lint warnings (`.\dev.ps1 lint`)
 - **Commands:** `.\dev.ps1 ui` (fast UI + geometry), `.\dev.ps1 snap` (`--real` / `--native`), `.\dev.ps1 smoke` (3 real images + 2 real docs), `.\dev.ps1 test` (full), `.\dev.ps1 lint` (Ruff), `.\dev.ps1 run` (app)
 
 ## Done
-- **Core engine:** Separate Visual Photo Search (`MobileCLIP-S0`) and Documents/OCR (`BGE-small` + FTS5 + WinRT OCR), lazy model load + 2-min idle unload (~300–400 MB RAM, ~0–1% idle CPU).
-- **Phase 1 — Folder Watch Trust (`T001`–`T005`, user approved):** Truthful per-row & summary status, two-way checkbox ↔ list selection sync, dead controls removed, `ConfirmDialog` on folder removal, wrapped subtitle & middle-elided paths.
-- **Phase 2 — Find & Preview (`T006`–`T008`):** Eliminated ghost overlapping result rows/cards (`tests/test_ui_geometry.py` 100% green), explicit searching/empty/error states (never leaving stale results on error), keyboard focus + arrow navigation + Enter/Space preview activation, checkable Find modes/layout/Preview tabs, Fluent SVG toolbar icons with accessible names, narrow-window clipping fixed.
+- **Core engine + Search Relevance:** Separate Visual Photo Search (`MobileCLIP-S0`) and Documents/OCR (`BGE-small` + FTS5 + WinRT OCR); stop-word filtering for FTS5 & boosts, strict exclusion of `image_ocr` from Documents/All, visual + document relevance cutoffs, built-in `.pptx` slide extraction, and 8 file-type tabs (`All`, `Documents`, `Images`, `PDF`, `Word`, `PPT`, `Text`, `OCR`).
+- **Phase 1 — Folder Watch Trust (`T001`–`T005`, approved):** Truthful per-row & summary status, two-way selection sync, dead controls removed, `ConfirmDialog` on removal.
+- **Phase 2 — Find & Preview (`T006`–`T009`, polished):** Ghost-row fix (`test_ui_geometry.py` 100% green), explicit searching/empty/error states, rounded `EmptyState` cards, responsive image grid, keyboard focus/arrow/Enter activation, checkable tabs, Fluent SVG preview toolbar icons.
 - **Design System, Shell & QA tooling:** Centralized tokens, Fluent SVG icons, grouped sidebar, compact icon rail, `StatusBadge`, `FeedbackBanner`, safe worker shutdown & Ctrl+C exit, automated UI snapshots, geometry checks, real-library sampler.
 
 ## Next 3 Tasks (After Phase 2 Visual Sign-Off → Phase 3: Large-Library Responsiveness)

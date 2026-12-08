@@ -240,7 +240,7 @@ def test_find_view_explicit_searching_and_failure_clears_previous_results(
     fv = FindView(indexed_container)
     try:
         # 1. Run a real query and wait for results
-        fv.set_query_and_search("electricity", mode="all")
+        fv.set_query_and_search("electricity sunset", mode="all")
         deadline = time.monotonic() + 10.0
         while fv._last_bundle is None and time.monotonic() < deadline:
             qapp.processEvents()
@@ -294,7 +294,7 @@ def test_find_view_keyboard_focus_navigation_and_preview_activation(
     fv = FindView(indexed_container)
     fv.show()
     try:
-        fv.set_query_and_search("electricity", mode="all")
+        fv.set_query_and_search("electricity sunset", mode="all")
         deadline = time.monotonic() + 10.0
         while fv._last_bundle is None and time.monotonic() < deadline:
             qapp.processEvents()

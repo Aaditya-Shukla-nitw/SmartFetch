@@ -198,6 +198,39 @@ def extract_docx(path: Path) -> ExtractedDocument:
     )
 
 
+def extract_pptx(path: Path) -> ExtractedDocument:
+    """Extract slide text from a PowerPoint (.pptx) presentation using Python's built-in zip/xml."""
+    import re
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    pages: list[ExtractedPage] = []
+    with zipfile.ZipFile(str(path), "r") as zf:
+        slide_names = [
+            name
+            for name in zf.namelist()
+            if name.startswith("ppt/slides/slide") and name.endswith(".xml")
+        ]
+
+        def _slide_index(name: str) -> int:
+            m = re.search(r"slide(\d+)\.xml$", name)
+            return int(m.group(1)) if m else 0
+
+        for slide_num, name in enumerate(sorted(slide_names, key=_slide_index), start=1):
+            xml_bytes = zf.read(name)
+            root = ET.fromstring(xml_bytes)
+            texts = [
+                elem.text.strip()
+                for elem in root.iter()
+                if elem.tag.endswith("}t") and elem.text and elem.text.strip()
+            ]
+            pages.append(ExtractedPage(page_num=slide_num, text=" ".join(texts), used_ocr=False))
+
+    if not pages:
+        pages = [ExtractedPage(page_num=1, text="", used_ocr=False)]
+    return ExtractedDocument(doc_type="pptx", pages=pages)
+
+
 def extract_plain_text(path: Path, *, max_chars: int = 400_000) -> ExtractedDocument:
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         text = fh.read(max_chars)
@@ -236,6 +269,8 @@ def extract_document(
         )
     if ext == ".docx":
         return extract_docx(path)
+    if ext == ".pptx":
+        return extract_pptx(path)
     if ext in {".txt", ".md", ".csv", ".tsv", ".json", ".log"}:
         return extract_plain_text(path)
     return extract_ocr_image(path, ocr_backend=ocr_backend)

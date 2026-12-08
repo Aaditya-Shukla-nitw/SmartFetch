@@ -458,7 +458,12 @@ class PreviewPane(QFrame):
                 self._canvas_scroll.show()
                 self._request_image_render()
             else:
-                self._set_badge("DOCX" if doc_type == "docx" else "TXT", "docx" if doc_type == "docx" else "text")
+                badge_txt, badge_kind = (
+                    ("DOCX", "docx")
+                    if doc_type == "docx"
+                    else (("PPT", "pptx") if doc_type == "pptx" else ("TXT", "text"))
+                )
+                self._set_badge(badge_txt, badge_kind)
                 self._current_kind = "text"
                 self._clear_pages()
                 self._canvas_scroll.hide()

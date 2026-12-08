@@ -26,13 +26,90 @@ def _pack_f16(vec: np.ndarray) -> bytes:
     return np.asarray(vec, dtype=np.float16).tobytes()
 
 
-def _sanitize_fts_query(raw: str) -> str:
-    """Convert a free-form user query into a safe FTS5 query preserving alphanumeric IDs."""
+_STOP_WORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "of",
+        "in",
+        "on",
+        "at",
+        "to",
+        "for",
+        "with",
+        "by",
+        "from",
+        "as",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "being",
+        "have",
+        "has",
+        "had",
+        "do",
+        "does",
+        "did",
+        "my",
+        "me",
+        "i",
+        "you",
+        "your",
+        "our",
+        "we",
+        "it",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "and",
+        "or",
+        "but",
+        "not",
+        "about",
+        "into",
+        "all",
+        "any",
+        "some",
+        "show",
+        "find",
+        "search",
+        "get",
+        "document",
+        "documents",
+        "doc",
+        "docs",
+        "file",
+        "files",
+        "photo",
+        "photos",
+        "picture",
+        "pictures",
+        "image",
+        "images",
+    }
+)
+
+
+def extract_query_terms(raw: str) -> list[str]:
+    """Extract meaningful content terms from a natural-language query, removing filler stop words."""
     tokens = re.findall(r"[A-Za-z0-9_]+", raw)
     # Keep words >= 2 chars or numeric tokens (e.g. "4" in "semester 4")
-    filtered = [t for t in tokens if len(t) >= 2 or t.isdigit()]
-    if not filtered:
-        filtered = tokens
+    base = [t for t in tokens if len(t) >= 2 or t.isdigit()]
+    if not base:
+        base = tokens
+    meaningful = [t for t in base if t.lower() not in _STOP_WORDS]
+    return meaningful if meaningful else base
+
+
+def _sanitize_fts_query(raw: str) -> str:
+    """Convert a free-form user query into a safe FTS5 query preserving alphanumeric IDs without stop-word noise."""
+    filtered = extract_query_terms(raw)
     if not filtered:
         return ""
     parts = [f'"{t}"*' if len(t) >= 3 else f'"{t}"' for t in filtered[:16]]

@@ -18,7 +18,7 @@ from sfs.core.types import SearchQuery, SearchResult
 from sfs.docs.types import DocSearchResult
 from sfs.platform.memory import release_unused_memory
 
-SearchMode = Literal["all", "documents", "images", "pdf", "ocr"]
+SearchMode = Literal["all", "documents", "images", "pdf", "docx", "pptx", "text", "ocr"]
 
 
 @dataclass
@@ -41,11 +41,11 @@ def run_desktop_search(
 ) -> SearchBundle:
     """Execute isolated Document and/or Visual Image search cleanly on a single worker thread.
 
-    - `all`: runs BOTH Documents & OCR and Visual Images separately (for side-by-side display, never mixing scores).
-    - `documents`: Docs & OCR only (all doc types).
+    - `all`: runs BOTH Documents (excluding image_ocr) and Visual Images separately (never mixing scores).
+    - `documents`: Real documents only (PDF, Word, PowerPoint, Text — excludes image_ocr screenshots).
     - `images`: Visual photo search only.
-    - `pdf`: Docs & OCR filtered to PDFs only.
-    - `ocr`: Docs & OCR filtered to scanned OCR images only.
+    - `pdf` / `docx` / `pptx` / `text`: Documents filtered to that specific format.
+    - `ocr`: Text extracted via OCR from scanned images/screenshots only.
     """
     q = query.strip()
     t0 = time.perf_counter()
@@ -56,12 +56,16 @@ def run_desktop_search(
     img_hits: list[SearchResult] = []
 
     if mode == "all":
-        doc_hits = container.doc_search_engine.search(q, limit=limit)
+        doc_hits = container.doc_search_engine.search(
+            q, limit=limit, exclude_doc_types={"image_ocr"}
+        )
         img_hits = container.search_engine.search(SearchQuery(query=q, limit=limit))
     elif mode == "documents":
-        doc_hits = container.doc_search_engine.search(q, limit=limit)
-    elif mode == "pdf":
-        doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type="pdf")
+        doc_hits = container.doc_search_engine.search(
+            q, limit=limit, exclude_doc_types={"image_ocr"}
+        )
+    elif mode in ("pdf", "docx", "pptx", "text"):
+        doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type=mode)
     elif mode == "ocr":
         doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type="image_ocr")
     elif mode == "images":
