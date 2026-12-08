@@ -13,6 +13,18 @@ from sfs.platform.base import FileIdentity, PlatformAdapter
 _FILE_ATTRIBUTE_HIDDEN = 0x2
 _FILE_ATTRIBUTE_SYSTEM = 0x4
 _BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+_INT64_SIGN_BIT = 1 << 63
+_UINT64_MOD = 1 << 64
+
+
+def _to_sqlite_int64(value: int | None) -> int | None:
+    """Losslessly map unsigned 64-bit OS IDs (st_dev / st_ino) to signed SQLite INTEGER."""
+    if value is None or value == 0:
+        return None
+    v = int(value) & (_UINT64_MOD - 1)
+    if v >= _INT64_SIGN_BIT:
+        v -= _UINT64_MOD
+    return v
 
 
 class WindowsPlatformAdapter:
@@ -28,8 +40,8 @@ class WindowsPlatformAdapter:
 
     def get_file_identity(self, path: Path | str) -> FileIdentity:
         st = os.stat(path)
-        vol_id = st.st_dev if st.st_dev != 0 else None
-        file_idx = st.st_ino if st.st_ino != 0 else None
+        vol_id = _to_sqlite_int64(st.st_dev)
+        file_idx = _to_sqlite_int64(st.st_ino)
         return FileIdentity(
             volume_id=vol_id,
             file_index=file_idx,
@@ -65,8 +77,8 @@ class PosixPlatformAdapter:
     def get_file_identity(self, path: Path | str) -> FileIdentity:
         st = os.stat(path)
         return FileIdentity(
-            volume_id=st.st_dev or None,
-            file_index=st.st_ino or None,
+            volume_id=_to_sqlite_int64(st.st_dev),
+            file_index=_to_sqlite_int64(st.st_ino),
             size_bytes=st.st_size,
             mtime_ns=st.st_mtime_ns,
         )

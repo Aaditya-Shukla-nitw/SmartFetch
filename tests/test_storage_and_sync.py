@@ -99,3 +99,60 @@ def test_legacy_db_auto_backs_up_and_resets(tmp_path: Path) -> None:
         assert "content_id" in cols
     finally:
         db.close()
+
+
+def test_unsigned_64bit_ntfs_file_id_stores_cleanly_in_sqlite(test_container, tmp_path: Path) -> None:
+    """Regression test: NTFS/ReFS volumes can have bit-63-set unsigned 64-bit st_ino/st_dev (> 2^63-1)."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from sfs.platform.windows import WindowsPlatformAdapter
+
+    sample = tmp_path / "high_ino.txt"
+    sample.write_text("hello", encoding="utf-8")
+
+    fake_stat = SimpleNamespace(
+        st_dev=(1 << 63) + 42,
+        st_ino=(1 << 63) + 9876543210,
+        st_size=5,
+        st_mtime_ns=1_700_000_000_000_000_000,
+    )
+    adapter = WindowsPlatformAdapter()
+    with patch("sfs.platform.windows.os.stat", return_value=fake_stat):
+        ident = adapter.get_file_identity(sample)
+
+    assert ident.volume_id is not None and -(1 << 63) <= ident.volume_id < (1 << 63)
+    assert ident.file_index is not None and -(1 << 63) <= ident.file_index < (1 << 63)
+
+    # Must store and look up in real SQLite without OverflowError
+    root = test_container.root_repo.add_root(str(tmp_path), recursive=True)
+    v_emb = np.ones(16, dtype=np.float32)
+    v_emb /= np.linalg.norm(v_emb)
+    (fid,) = test_container.file_repo.commit_batch(
+        new_contents=[
+            NewContentPayload(
+                content_hash="b" * 64,
+                dhash=None,
+                size_bytes=ident.size_bytes,
+                width=100,
+                height=100,
+                vision_embedding=v_emb,
+            )
+        ],
+        file_links=[
+            FileLinkPayload(
+                root_id=root.id,
+                path=str(sample),
+                parent_dir=str(tmp_path),
+                filename=sample.name,
+                ext=".txt",
+                size_bytes=ident.size_bytes,
+                mtime_ns=ident.mtime_ns,
+                volume_id=ident.volume_id,
+                file_index=ident.file_index,
+                content_hash="b" * 64,
+            )
+        ],
+    )
+    found = test_container.file_repo.find_by_ntfs_id(ident.volume_id, ident.file_index)
+    assert found is not None and found.id == fid
