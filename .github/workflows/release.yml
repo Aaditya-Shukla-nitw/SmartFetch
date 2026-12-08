@@ -83,14 +83,21 @@ jobs:
         shell: pwsh
         run: |
           uv run python packaging/build_msix.py
+          $msix = "dist/msix/${{ steps.meta.outputs.app_exe }}-${{ steps.meta.outputs.app_version }}-x64.msix"
+          if (-not (Test-Path $msix)) {
+            Write-Error "Expected MSIX package was not created: $msix"
+            exit 1
+          }
 
       - name: Generate latest.json update manifest
         shell: pwsh
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
           $tag = if ($env:GITHUB_REF_NAME -like "v*") { $env:GITHUB_REF_NAME } else { "v${{ steps.meta.outputs.app_version }}" }
           $exe = "dist/installers/${{ steps.meta.outputs.app_exe }}-Setup-${{ steps.meta.outputs.app_version }}.exe"
           $url = "https://github.com/${{ github.repository }}/releases/download/$tag/${{ steps.meta.outputs.app_exe }}-Setup-${{ steps.meta.outputs.app_version }}.exe"
-          uv run python scripts/generate_release_manifest.py "$exe" --download-url "$url" --notes "${{ inputs.release_notes }}"
+          uv run python scripts/generate_release_manifest.py "$exe" --download-url "$url" --notes "$env:RELEASE_NOTES"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

@@ -156,3 +156,46 @@ def test_unsigned_64bit_ntfs_file_id_stores_cleanly_in_sqlite(test_container, tm
     )
     found = test_container.file_repo.find_by_ntfs_id(ident.volume_id, ident.file_index)
     assert found is not None and found.id == fid
+
+
+def test_unicode_readonly_and_empty_files_index_cleanly(tmp_path: Path):
+    """Edge-case regression: Unicode/emoji filenames, 0-byte files, and read-only files must not crash."""
+    import stat
+
+    from sfs.config import Settings
+    from sfs.container import SfsContainer
+    from tests.conftest import CountingVisionEmbedder
+    from tests.test_docs_ocr import MockTextEmbedder
+
+    settings = Settings(data_dir=tmp_path / "data", models_dir=tmp_path / "models")
+    container = SfsContainer(
+        settings=settings,
+        vision_embedder=CountingVisionEmbedder(),
+        text_embedder=MockTextEmbedder(),
+    )
+
+    docs_dir = tmp_path / "café_docs_📂"
+    docs_dir.mkdir()
+    unicode_txt = docs_dir / "résumé_日本語_📄.txt"
+    unicode_txt.write_text("Quarterly budget forecast for Tokyo office 2026.", encoding="utf-8")
+
+    empty_txt = docs_dir / "empty_notes.txt"
+    empty_txt.write_bytes(b"")
+
+    readonly_txt = docs_dir / "readonly_policy.txt"
+    readonly_txt.write_text("Strict offline privacy policy document.", encoding="utf-8")
+    readonly_txt.chmod(stat.S_IREAD)
+
+    try:
+        container.doc_pipeline.index_directory(docs_dir)
+        assert container.doc_repo.count_files() >= 2
+
+        hits = container.doc_search_engine.search("Tokyo budget forecast", limit=5)
+        assert any(h.filename == unicode_txt.name for h in hits)
+
+        ro_hits = container.doc_search_engine.search("offline privacy policy", limit=5)
+        assert any(h.filename == readonly_txt.name for h in ro_hits)
+    finally:
+        # Restore write bit so pytest tmp_path cleanup succeeds on Windows
+        readonly_txt.chmod(stat.S_IWRITE | stat.S_IREAD)
+        container.close()

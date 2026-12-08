@@ -115,6 +115,65 @@ def find_makeappx() -> Path | None:
     return None
 
 
+MSIX_RESERVED_PAYLOAD_NAMES = frozenset(
+    {
+        "[content_types].xml",
+        "appxmanifest.xml",
+        "appxblockmap.xml",
+        "appxsignature.p7x",
+        "appxmetadata",
+        "_rels",
+    }
+)
+MSIX_FORBIDDEN_CHARS = frozenset('[]<>:"|?*#%{}^~`')
+WINDOWS_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
+
+
+def _ignore_msix_incompatible(_src: str, names: list[str]) -> set[str]:
+    """Skip unused third-party template directories that violate MSIX/OPC rules."""
+    ignored: set[str] = set()
+    for name in names:
+        if name == "default-docx-template":
+            ignored.add(name)
+    return ignored
+
+
+def validate_msix_stage(stage_dir: Path) -> list[str]:
+    """Return a list of OPC/MakeAppx path violations in a staged MSIX directory.
+
+    MakeAppx fails with 0x8007007b ('The filename, directory name, or volume label
+    syntax is incorrect') when any payload file inside the package uses OPC-reserved
+    names (such as `[Content_Types].xml` or `_rels`), forbidden characters (`[`, `]`),
+    leading/trailing dots (e.g. `.rels`), or Windows device names.
+    """
+    violations: list[str] = []
+    for path in sorted(stage_dir.rglob("*")):
+        rel = path.relative_to(stage_dir)
+        # AppxManifest.xml is allowed only at the package root
+        if len(rel.parts) == 1 and rel.name.lower() == "appxmanifest.xml":
+            continue
+        for part in rel.parts:
+            low = part.lower()
+            stem = low.split(".", 1)[0]
+            if low in MSIX_RESERVED_PAYLOAD_NAMES:
+                violations.append(f"Reserved OPC/MSIX name '{part}': {rel}")
+                break
+            if any(ch in MSIX_FORBIDDEN_CHARS for ch in part):
+                violations.append(f"Forbidden MSIX character in '{part}': {rel}")
+                break
+            if part.startswith(".") or part.endswith(".") or part.endswith(" "):
+                violations.append(f"Leading/trailing dot or space in '{part}': {rel}")
+                break
+            if stem in WINDOWS_DEVICE_NAMES:
+                violations.append(f"Reserved Windows device name '{part}': {rel}")
+                break
+    return violations
+
+
 def build_msix(
     identity_name: str,
     publisher_cn: str,
@@ -122,8 +181,11 @@ def build_msix(
     display_name: str = APP_NAME,
     publisher_display: str = PUBLISHER_NAME,
     pack: bool = True,
+    dist_app: Path | None = None,
+    stage_dir: Path | None = None,
+    out_dir: Path | None = None,
 ) -> Path:
-    dist_app = ROOT / "dist" / APP_EXE_NAME
+    dist_app = dist_app or (ROOT / "dist" / APP_EXE_NAME)
     if not (dist_app / f"{APP_EXE_NAME}.exe").exists():
         raise FileNotFoundError(
             f"Standalone bundle not found at {dist_app}. Run `.\\dev.ps1 build` first."
@@ -135,12 +197,12 @@ def build_msix(
             f"MSIX icons missing at {msix_assets}. Run `.\\dev.ps1 icons` first."
         )
 
-    stage_dir = ROOT / "build" / "msix_stage"
+    stage_dir = stage_dir or (ROOT / "build" / "msix_stage")
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True)
 
-    shutil.copytree(dist_app, stage_dir / "App")
+    shutil.copytree(dist_app, stage_dir / "App", ignore=_ignore_msix_incompatible)
     shutil.copytree(msix_assets, stage_dir / "Assets")
     for doc_name in ("LICENSE", "PRIVACY.md"):
         src_doc = ROOT / doc_name
@@ -156,7 +218,14 @@ def build_msix(
     )
     (stage_dir / "AppxManifest.xml").write_text(manifest_xml, encoding="utf-8")
 
-    out_dir = ROOT / "dist" / "msix"
+    violations = validate_msix_stage(stage_dir)
+    if violations:
+        details = "\n  - ".join(violations[:20])
+        raise ValueError(
+            f"MSIX staging contains {len(violations)} OPC/MakeAppx path violation(s):\n  - {details}"
+        )
+
+    out_dir = out_dir or (ROOT / "dist" / "msix")
     out_dir.mkdir(parents=True, exist_ok=True)
     out_msix = out_dir / f"{APP_EXE_NAME}-{__version__}-x64.msix"
 
@@ -166,11 +235,10 @@ def build_msix(
 
     makeappx = find_makeappx()
     if makeappx is None:
-        print(
+        raise FileNotFoundError(
             f"Staged MSIX folder at {stage_dir}, but makeappx.exe (Windows 10/11 SDK) was not found. "
-            "Install Windows SDK or run in GitHub Actions to pack the .msix file."
+            "Install Windows SDK or pass --stage-only to stage without packing."
         )
-        return stage_dir
 
     subprocess.run(
         [str(makeappx), "pack", "/d", str(stage_dir), "/p", str(out_msix), "/o"],

@@ -122,6 +122,14 @@ a = Analysis(
     optimize=0,
 )
 
+# Strip python-docx's unused unzipped template folder (contains [Content_Types].xml
+# and _rels/.rels, which violate MSIX/OPC payload rules and fail MakeAppx with 0x8007007b).
+a.datas = [
+    entry
+    for entry in a.datas
+    if "default-docx-template" not in entry[0].replace("\\", "/")
+]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(

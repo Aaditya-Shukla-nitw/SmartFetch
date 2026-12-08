@@ -201,3 +201,104 @@ def test_pyproject_pythonpath_includes_repo_root_for_direct_pytest_cli():
     pythonpath = data["tool"]["pytest"]["ini_options"]["pythonpath"]
     assert "." in pythonpath
     assert "src" in pythonpath
+
+
+def _load_build_msix_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "build_msix",
+        Path(__file__).resolve().parents[1] / "packaging" / "build_msix.py",
+    )
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_validate_msix_stage_rejects_opc_reserved_names_and_brackets(tmp_path: Path):
+    """Regression for MakeAppx 0x8007007b caused by [Content_Types].xml and _rels/.rels."""
+    mod = _load_build_msix_module()
+
+    # Valid root AppxManifest.xml + normal app payload must pass
+    (tmp_path / "AppxManifest.xml").write_text("<Package/>", encoding="utf-8")
+    (tmp_path / "App").mkdir()
+    (tmp_path / "App" / f"{APP_EXE_NAME}.exe").write_bytes(b"MZ")
+    assert mod.validate_msix_stage(tmp_path) == []
+
+    # OPC-illegal files inside App/ must be flagged before makeappx.exe runs
+    bad_dir = tmp_path / "App" / "_internal" / "docx" / "templates" / "default-docx-template"
+    (bad_dir / "_rels").mkdir(parents=True)
+    (bad_dir / "[Content_Types].xml").write_text("<Types/>", encoding="utf-8")
+    (bad_dir / "_rels" / ".rels").write_text("<Relationships/>", encoding="utf-8")
+    (tmp_path / "App" / "bad[1].txt").write_text("x", encoding="utf-8")
+
+    violations = mod.validate_msix_stage(tmp_path)
+    joined = "\n".join(violations)
+    assert "[Content_Types].xml" in joined
+    assert "_rels" in joined
+    assert "bad[1].txt" in joined
+
+
+def test_msix_staging_strips_docx_unzipped_template_and_passes_opc_check(tmp_path: Path):
+    """Staging a bundle with python-docx's default-docx-template must strip it cleanly."""
+    mod = _load_build_msix_module()
+
+    fake_dist = tmp_path / "dist_app"
+    fake_dist.mkdir()
+    (fake_dist / f"{APP_EXE_NAME}.exe").write_bytes(b"MZ")
+    docx_tpl = fake_dist / "_internal" / "docx" / "templates"
+    (docx_tpl / "default-docx-template" / "_rels").mkdir(parents=True)
+    (docx_tpl / "default-docx-template" / "[Content_Types].xml").write_text("<Types/>", encoding="utf-8")
+    (docx_tpl / "default-docx-template" / "_rels" / ".rels").write_text("<Rels/>", encoding="utf-8")
+    (docx_tpl / "default.docx").write_bytes(b"PK\x03\x04")
+
+    stage_dir = tmp_path / "msix_stage"
+    result = mod.build_msix(
+        "MatrixTechnologies.SmartFetch",
+        "CN=1D86D4FE-163B-44F5-809E-116751948BB5",
+        pack=False,
+        dist_app=fake_dist,
+        stage_dir=stage_dir,
+        out_dir=tmp_path / "out_msix",
+    )
+    assert result == stage_dir
+    assert mod.validate_msix_stage(stage_dir) == []
+    assert not (stage_dir / "App" / "_internal" / "docx" / "templates" / "default-docx-template").exists()
+    assert (stage_dir / "App" / "_internal" / "docx" / "templates" / "default.docx").exists()
+
+    # Also verify smartvault.spec filters default-docx-template out at PyInstaller build time
+    spec_text = (Path(__file__).resolve().parents[1] / "packaging" / "smartvault.spec").read_text(
+        encoding="utf-8"
+    )
+    assert "default-docx-template" in spec_text
+
+
+def test_build_msix_fails_loudly_when_makeappx_missing(tmp_path: Path):
+    """Audit regression: build_msix(pack=True) must raise if makeappx.exe is missing (never succeed silently)."""
+    mod = _load_build_msix_module()
+    fake_dist = tmp_path / "dist_app"
+    fake_dist.mkdir()
+    (fake_dist / f"{APP_EXE_NAME}.exe").write_bytes(b"MZ")
+
+    with patch.object(mod, "find_makeappx", return_value=None):
+        with pytest.raises(FileNotFoundError, match="makeappx.exe"):
+            mod.build_msix(
+                "MatrixTechnologies.SmartFetch",
+                "CN=1D86D4FE-163B-44F5-809E-116751948BB5",
+                pack=True,
+                dist_app=fake_dist,
+                stage_dir=tmp_path / "msix_stage",
+                out_dir=tmp_path / "out_msix",
+            )
+
+
+def test_release_workflow_passes_release_notes_via_env_and_verifies_msix():
+    """Audit regression: release.yml must not interpolate inputs.release_notes into PowerShell and must verify .msix exists."""
+    wf_text = (
+        Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml"
+    ).read_text(encoding="utf-8")
+    assert "RELEASE_NOTES: ${{ inputs.release_notes }}" in wf_text
+    assert '--notes "$env:RELEASE_NOTES"' in wf_text
+    assert '--notes "${{ inputs.release_notes }}"' not in wf_text
+    assert "Test-Path $msix" in wf_text
