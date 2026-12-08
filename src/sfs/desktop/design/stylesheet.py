@@ -540,12 +540,38 @@ QLabel.folderBadgeImage {{
     color: {c.primary};
 }}
 QLabel.folderStatus {{
-    background-color: {c.success_soft};
-    color: {c.success};
+    background-color: {c.surface_subtle};
+    border: 1px solid {c.border};
+    color: {c.text_secondary};
     border-radius: 10px;
-    padding: 3px 8px;
+    padding: 2px 8px;
     font-size: 11px;
     font-weight: 600;
+}}
+QLabel.folderStatus[state="ready"] {{
+    background-color: {c.success_soft};
+    border: 1px solid {c.success_border};
+    color: {c.success};
+}}
+QLabel.folderStatus[state="indexing"] {{
+    background-color: {c.primary_soft};
+    border: 1px solid {c.primary_border};
+    color: {c.primary};
+}}
+QLabel.folderStatus[state="paused"] {{
+    background-color: {c.warning_soft};
+    border: 1px solid {c.warning_border};
+    color: {c.warning};
+}}
+QLabel.folderStatus[state="error"] {{
+    background-color: {c.error_soft};
+    border: 1px solid {c.error_border};
+    color: {c.error_text};
+}}
+QLabel.folderStatus[state="idle"] {{
+    background-color: {c.surface_subtle};
+    border: 1px solid {c.border};
+    color: {c.text_secondary};
 }}
 QFrame.summaryMetric {{
     background-color: {c.surface_subtle};

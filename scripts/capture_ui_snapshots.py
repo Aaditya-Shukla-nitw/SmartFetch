@@ -133,17 +133,24 @@ def seed_stress_workspace(base_dir: Path, *, use_real: bool = False, seed: int |
         d.mkdir(parents=True, exist_ok=True)
 
     pdf_path: Path | None = None
-    if use_real:
-        from scripts.real_library_smoke import sample_real_files
+    try:
+        if use_real:
+            try:
+                from scripts.real_library_smoke import sample_real_files
+            except ModuleNotFoundError:
+                from real_library_smoke import sample_real_files
 
-        sample = sample_real_files(n_images=3, n_docs=2, seed=seed)
-        for src in sample.images:
-            shutil.copy2(src, photos_dir / src.name)
-        for src in sample.docs:
-            dst = docs_dir / src.name
-            shutil.copy2(src, dst)
-            if pdf_path is None:
-                pdf_path = dst
+            sample = sample_real_files(n_images=3, n_docs=2, seed=seed)
+            for src in sample.images:
+                shutil.copy2(src, photos_dir / src.name)
+            for src in sample.docs:
+                dst = docs_dir / src.name
+                shutil.copy2(src, dst)
+                if pdf_path is None:
+                    pdf_path = dst
+    except Exception:
+        container.close()
+        raise
 
     if not use_real or pdf_path is None:
         pdf_path = docs_dir / "Q4_2026_Enterprise_Architecture_Compliance_Review_Draft_Final_Signed.pdf"

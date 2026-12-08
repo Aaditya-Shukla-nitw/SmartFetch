@@ -111,7 +111,9 @@ def test_folder_drop_zone_defers_signal_so_windows_explorer_never_freezes(qapp, 
     assert received == [[str(folder.resolve())]]
 
 
-def test_folder_watch_redesign_has_table_summary_and_selection_footer(qapp, window_container, tmp_path: Path) -> None:
+def test_folder_watch_redesign_has_table_summary_and_selection_footer(
+    qapp, window_container, tmp_path: Path, monkeypatch
+) -> None:
     win = SmartVaultWindow(window_container)
     try:
         win.navigate_to("folders")
@@ -122,6 +124,7 @@ def test_folder_watch_redesign_has_table_summary_and_selection_footer(qapp, wind
         assert not fv._rail_wrap.isHidden()
         assert fv._summary_photos._value_label.text() == "0"
         assert fv._summary_docs._value_label.text() == "0"
+        assert fv._summary_sync._value_label.text() == "Never"
         assert fv._selection_lbl.text() == "0 selected"
         assert not fv._btn_remove.isEnabled()
         assert fv._drop_zone.acceptDrops()
@@ -129,7 +132,7 @@ def test_folder_watch_redesign_has_table_summary_and_selection_footer(qapp, wind
 
         root = tmp_path / "Watched Photos"
         root.mkdir()
-        photo_root = window_container.root_repo.add_root(str(root))
+        window_container.root_repo.add_root(str(root))
         fv.refresh_lists()
         item = next(
             fv._folder_list.item(i)
@@ -147,17 +150,20 @@ def test_folder_watch_redesign_has_table_summary_and_selection_footer(qapp, wind
             if label.property("class") == "folderStatus"
         )
         updated = row.findChild(QLabel, "FolderUpdated")
-        assert status.text() == "Up to date"
+        assert status.text() == "Not indexed"
+        assert status.property("state") == "idle"
         assert updated is not None and updated.text() == "No indexed files yet"
         checkbox = row.findChild(QCheckBox)
         assert checkbox is not None
         checkbox.setChecked(True)
         assert item.isSelected()
-        fv._update_selection_footer()
         assert fv._selection_lbl.text() == "1 selected"
         assert fv._btn_remove.isEnabled()
+        monkeypatch.setattr(fv, "_confirm_remove_folders", lambda _names: True)
         fv._remove_selected_folder()
         assert fv._folder_list.count() == 0
+        assert fv._selection_lbl.text() == "0 selected"
+        assert not fv._btn_remove.isEnabled()
         assert window_container.root_repo.list_roots() == []
     finally:
         win.close()
@@ -317,7 +323,7 @@ def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -
 
 
 def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
-    qapp, window_container, sample_images_dir, tmp_path: Path
+    qapp, window_container, sample_images_dir, tmp_path: Path, monkeypatch
 ) -> None:
     """Regression test: removing a Photo or Doc root must sync monitor cleanly and vanish immediately."""
     docs_dir = tmp_path / "sample_docs"
@@ -348,11 +354,12 @@ def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
         assert "1 chunks" in fv._doc_count_lbl.text()
 
         # Remove both watched folders cleanly from the unified list
-        fv._folder_list.setCurrentRow(0)
+        monkeypatch.setattr(fv, "_confirm_remove_folders", lambda _names: True)
+        fv._folder_list.item(0).setSelected(True)
         fv._remove_selected_folder()
         assert fv._folder_list.count() == 1
 
-        fv._folder_list.setCurrentRow(0)
+        fv._folder_list.item(0).setSelected(True)
         fv._remove_selected_folder()
         assert fv._folder_list.count() == 0
         assert "0 docs • 0 chunks" in fv._doc_count_lbl.text()
@@ -1016,5 +1023,212 @@ def test_publish_labels_documents_folder_watch_and_coming_soon_tabs(qapp, test_c
         win.navigate_to("organize")
         org_texts = " ".join(lbl.text() for lbl in win._page_widgets["organize"].findChildren(QLabel))
         assert "Coming Soon" in org_texts
+    finally:
+        win.close()
+
+
+def test_folder_watch_truthful_status_transitions(qapp, window_container, tmp_path: Path) -> None:
+    """T001: Folder row & summary status reflect real idle, indexing, paused, error, and indexed states."""
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        fv = win.folders_view
+
+        empty_dir = tmp_path / "EmptyFolder"
+        empty_dir.mkdir()
+        window_container.root_repo.add_root(str(empty_dir))
+        fv.refresh_lists()
+
+        item = fv._folder_list.item(0)
+        row = fv._folder_list.itemWidget(item)
+        assert row is not None
+        status = row._status_badge
+
+        # 1. Empty never-indexed root must NOT claim "Up to date" or "Just now"
+        assert status.text() == "Not indexed"
+        assert status.property("state") == "idle"
+        assert fv._summary_sync._value_label.text() == "Never"
+        assert fv._summary_sync._value_label.text() != "Just now"
+
+        # 2. Active indexing state
+        fake_worker = object()
+        norm = os.path.normcase(os.path.normpath(str(empty_dir)))
+        fv._active_photo_workers.add(fake_worker)
+        fv._active_photo_roots[fake_worker] = norm
+        fv._update_count_labels()
+        assert status.text() == "Indexing..."
+        assert status.property("state") == "indexing"
+        assert fv._summary_sync._value_label.text() == "Indexing"
+
+        # 3. Paused state while worker active
+        window_container.pipeline.pause()
+        fv._update_count_labels()
+        assert status.text() == "Paused"
+        assert status.property("state") == "paused"
+        assert fv._summary_sync._value_label.text() == "Paused"
+        window_container.pipeline.resume()
+
+        # 4. Error state on worker failure
+        fv._on_photo_failed(fake_worker, "Permission denied")
+        assert status.text() == "Needs attention"
+        assert status.property("state") == "error"
+        assert "Permission denied" in status.toolTip()
+        assert fv._summary_sync._value_label.text() == "Error"
+
+        # 5. Real indexed document produces truthful "Indexed" state
+        doc_dir = tmp_path / "DocsFolder"
+        doc_dir.mkdir()
+        (doc_dir / "notes.txt").write_text("Quarterly budget summary for 2026.", encoding="utf-8")
+        window_container.doc_pipeline.index_directory(doc_dir, recursive=True)
+        fv._last_sync_error = None
+        fv.refresh_lists()
+        doc_item = next(
+            fv._folder_list.item(i)
+            for i in range(fv._folder_list.count())
+            if fv._folder_list.item(i).text() == doc_dir.name
+        )
+        doc_row = fv._folder_list.itemWidget(doc_item)
+        assert doc_row._status_badge.text() == "Indexed"
+        assert doc_row._status_badge.property("state") == "ready"
+        assert fv._summary_sync._value_label.text() == "Indexed"
+    finally:
+        win.close()
+
+
+def test_folder_watch_bidirectional_selection_sync_mouse_and_keyboard(
+    qapp, window_container, tmp_path: Path
+) -> None:
+    """T002: Checkbox, QListWidget selection, row highlight, selected count, and Remove state stay synced."""
+    from PySide6.QtGui import QKeyEvent
+
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        fv = win.folders_view
+
+        dir_a = tmp_path / "Alpha"
+        dir_b = tmp_path / "Beta"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        window_container.root_repo.add_root(str(dir_a))
+        window_container.root_repo.add_root(str(dir_b))
+        fv.refresh_lists()
+
+        item_a = fv._folder_list.item(0)
+        item_b = fv._folder_list.item(1)
+        row_a = fv._folder_list.itemWidget(item_a)
+        row_b = fv._folder_list.itemWidget(item_b)
+
+        # Row selection -> syncs checkbox, row style, count, Remove button
+        item_a.setSelected(True)
+        qapp.processEvents()
+        assert row_a._checkbox.isChecked() is True
+        assert row_a.property("selected") is True
+        assert fv._selection_lbl.text() == "1 selected"
+        assert fv._btn_remove.isEnabled()
+
+        # Checkbox toggle -> syncs QListWidget selection & count
+        row_b._checkbox.setChecked(True)
+        qapp.processEvents()
+        assert item_b.isSelected() is True
+        assert row_b.property("selected") is True
+        assert fv._selection_lbl.text() == "2 selected"
+
+        # Keyboard Space on current item -> toggles selection & checkbox off without clearing other rows
+        from PySide6.QtCore import QItemSelectionModel
+
+        fv._folder_list.setCurrentItem(item_a, QItemSelectionModel.SelectionFlag.NoUpdate)
+        ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
+        fv._folder_list.keyPressEvent(ev)
+        qapp.processEvents()
+        assert item_a.isSelected() is False
+        assert row_a._checkbox.isChecked() is False
+        assert row_a.property("selected") is False
+        assert fv._selection_lbl.text() == "1 selected"
+
+        # Uncheck remaining checkbox -> count returns to 0 and Remove disables
+        row_b._checkbox.setChecked(False)
+        qapp.processEvents()
+        assert item_b.isSelected() is False
+        assert fv._selection_lbl.text() == "0 selected"
+        assert not fv._btn_remove.isEnabled()
+    finally:
+        win.close()
+
+
+def test_folder_watch_removes_inert_toolbar_and_row_controls(
+    qapp, window_container, tmp_path: Path
+) -> None:
+    """T003: Dead List/Grid, Last Updated, and row '...' controls are not rendered."""
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        fv = win.folders_view
+
+        folder = tmp_path / "CleanFolder"
+        folder.mkdir()
+        window_container.root_repo.add_root(str(folder))
+        fv.refresh_lists()
+
+        assert not hasattr(fv, "_view_list_btn")
+        assert not hasattr(fv, "_view_grid_btn")
+        assert not hasattr(fv, "_sort_btn")
+        button_texts = [btn.text() for btn in fv.findChildren(QPushButton)]
+        button_names = [btn.accessibleName() for btn in fv.findChildren(QPushButton)]
+        assert "Last Updated" not in button_texts
+        assert "..." not in button_texts
+        assert "List view" not in button_names
+        assert "Grid view" not in button_names
+    finally:
+        win.close()
+
+
+def test_folder_watch_removal_confirmation_cancel_and_confirm_preserves_source_files(
+    qapp, window_container, tmp_path: Path, monkeypatch
+) -> None:
+    """T004: Removing watched roots requires confirmation; Cancel is harmless; Confirm keeps disk files."""
+    from PySide6.QtWidgets import QDialog
+
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        fv = win.folders_view
+
+        folder = tmp_path / "ImportantDocs"
+        folder.mkdir()
+        source_file = folder / "tax_return.txt"
+        source_file.write_text("Annual tax summary 2026.", encoding="utf-8")
+        window_container.doc_pipeline.index_directory(folder, recursive=True)
+        fv.refresh_lists()
+        assert fv._folder_list.count() == 1
+        assert window_container.doc_pipeline.get_status().total_docs == 1
+
+        # Verify confirmation dialog explicitly promises source files stay untouched
+        dlg = fv._build_remove_confirmation_dialog([folder.name])
+        dlg_text = " ".join(lbl.text() for lbl in dlg.findChildren(QLabel))
+        assert "not be deleted" in dlg_text.lower()
+        assert folder.name in dlg_text
+
+        # Select row and Cancel removal -> root, index, and source file remain intact
+        item = fv._folder_list.item(0)
+        item.setSelected(True)
+        qapp.processEvents()
+        monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
+        fv._remove_selected_folder()
+        assert fv._folder_list.count() == 1
+        assert len(window_container.doc_root_repo.list_roots()) == 1
+        assert window_container.doc_pipeline.get_status().total_docs == 1
+        assert source_file.exists()
+
+        # Confirm removal -> root and index entries disappear, source file on disk still exists
+        monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+        fv._remove_selected_folder()
+        assert fv._folder_list.count() == 0
+        assert window_container.doc_root_repo.list_roots() == []
+        assert window_container.doc_pipeline.get_status().total_docs == 0
+        assert fv._selection_lbl.text() == "0 selected"
+        assert not fv._btn_remove.isEnabled()
+        assert source_file.exists()
+        assert source_file.read_text(encoding="utf-8") == "Annual tax summary 2026."
     finally:
         win.close()

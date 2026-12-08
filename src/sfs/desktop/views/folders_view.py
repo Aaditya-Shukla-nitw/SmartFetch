@@ -12,10 +12,11 @@ from typing import Literal
 logger = logging.getLogger(__name__)
 
 from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
+from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from sfs.container import SfsContainer
-from sfs.desktop.design import fluent_icon
+from sfs.desktop.design import ConfirmDialog, fluent_icon
 from sfs.desktop.drag_drop import FolderDropZone, extract_dropped_folders
 from sfs.desktop.workers import (
     make_qt_index_worker,
@@ -113,6 +114,15 @@ class _FolderDropList(QListWidget):
             event.ignore()
             QTimer.singleShot(0, self.non_folder_dropped.emit)
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Space:
+            item = self.currentItem()
+            if item is not None:
+                item.setSelected(not item.isSelected())
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self._drop_cue.isVisible():
@@ -139,6 +149,13 @@ class FoldersView(QWidget):
         # Active multi-threaded worker sets (supports simultaneous multi-folder indexing)
         self._active_photo_workers: set = set()
         self._active_doc_workers: set = set()
+        self._active_photo_roots: dict[object, str] = {}
+        self._active_doc_roots: dict[object, str] = {}
+        self._completed_roots: set[str] = set()
+        self._root_errors: dict[str, str] = {}
+        self._last_sync_at: datetime | None = None
+        self._last_sync_error: str | None = None
+        self._syncing_selection = False
         self._reconcile_worker = None
         self._last_root_counts: tuple[int, int] = (-1, -1)
         self._folder_rows: dict[str, QWidget] = {}
@@ -160,6 +177,7 @@ class FoldersView(QWidget):
         title.setObjectName("PageTitle")
         sub = QLabel("Automatically watch folders and keep your photo and document search up to date.")
         sub.setObjectName("PageSubtitle")
+        sub.setWordWrap(True)
         title_col.addWidget(title)
         title_col.addWidget(sub)
         hdr.addLayout(title_col, 1)
@@ -200,24 +218,6 @@ class FoldersView(QWidget):
         self._watched_title = w_title
         counts_hdr.addWidget(w_title)
         counts_hdr.addStretch(1)
-        self._view_list_btn = QPushButton()
-        self._view_list_btn.setAccessibleName("List view")
-        self._view_list_btn.setToolTip("List view")
-        self._view_list_btn.setProperty("class", "iconBtn")
-        self._view_list_btn.setFixedSize(36, 36)
-        self._view_list_btn.setIcon(fluent_icon("list_view", size=18))
-        self._view_grid_btn = QPushButton()
-        self._view_grid_btn.setAccessibleName("Grid view")
-        self._view_grid_btn.setToolTip("Grid view")
-        self._view_grid_btn.setProperty("class", "iconBtn")
-        self._view_grid_btn.setFixedSize(36, 36)
-        self._view_grid_btn.setIcon(fluent_icon("grid_view", size=18))
-        counts_hdr.addWidget(self._view_list_btn)
-        counts_hdr.addWidget(self._view_grid_btn)
-        self._sort_btn = QPushButton("Last Updated")
-        self._sort_btn.setProperty("class", "secondaryBtn")
-        self._sort_btn.setMinimumHeight(36)
-        counts_hdr.addWidget(self._sort_btn)
         c_lay.addLayout(counts_hdr)
 
         # Existing live status labels are retained for compatibility and hidden in the denser table layout.
@@ -329,6 +329,15 @@ class FoldersView(QWidget):
         layout.addLayout(content, 1)
         self.refresh_lists()
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Space:
+            item = self.currentItem()
+            if item is not None:
+                item.setSelected(not item.isSelected())
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if hasattr(self, "_rail_wrap"):
@@ -435,17 +444,138 @@ class FoldersView(QWidget):
             lay.addLayout(row)
         return card
 
+    def _on_row_checkbox_toggled(self, item: QListWidgetItem, checked: bool) -> None:
+        if self._syncing_selection:
+            return
+        self._syncing_selection = True
+        try:
+            item.setSelected(checked)
+        finally:
+            self._syncing_selection = False
+        self._update_selection_footer()
+
     def _update_selection_footer(self) -> None:
-        count = len(self._folder_list.selectedItems())
-        self._selection_lbl.setText(f"{count} selected")
-        self._btn_remove.setEnabled(count > 0)
+        if self._syncing_selection:
+            return
+        self._syncing_selection = True
+        try:
+            count = len(self._folder_list.selectedItems())
+            self._selection_lbl.setText(f"{count} selected")
+            self._btn_remove.setEnabled(count > 0)
+            for index in range(self._folder_list.count()):
+                item = self._folder_list.item(index)
+                is_selected = item.isSelected()
+                row = self._folder_list.itemWidget(item)
+                if row is not None:
+                    checkbox = getattr(row, "_checkbox", None)
+                    if isinstance(checkbox, QCheckBox) and checkbox.isChecked() != is_selected:
+                        checkbox.blockSignals(True)
+                        checkbox.setChecked(is_selected)
+                        checkbox.blockSignals(False)
+                    if row.property("selected") != is_selected:
+                        row.setProperty("selected", is_selected)
+                        row.style().unpolish(row)
+                        row.style().polish(row)
+        finally:
+            self._syncing_selection = False
+
+    @staticmethod
+    def _path_is_under_root(file_path: str | None, root_norm: str) -> bool:
+        if not file_path:
+            return False
+        file_norm = os.path.normcase(os.path.normpath(file_path))
+        prefix = root_norm.rstrip("\\/")
+        return file_norm == prefix or file_norm.startswith(prefix + os.sep)
+
+    def _compute_row_status(
+        self,
+        path_str: str,
+        photo_count: int,
+        doc_count: int,
+        newest_mtime_ns: int | None,
+    ) -> tuple[str, str, str, str | None]:
+        """Return (badge_text, badge_state, updated_text, error_detail) derived from live pipeline state."""
+        norm = os.path.normcase(os.path.normpath(path_str))
+        p_status = self.container.pipeline.get_status()
+        d_status = self.container.doc_pipeline.get_status()
+        photo_paused = self.container.pipeline.is_paused
+        doc_paused = self.container.doc_pipeline.is_paused
+
+        photo_active = norm in self._active_photo_roots.values() or self._path_is_under_root(
+            p_status.current_file, norm
+        )
+        doc_active = norm in self._active_doc_roots.values() or (
+            bool(d_status.indexing) and self._path_is_under_root(d_status.current_file, norm)
+        )
+        reconciling = self._reconcile_worker is not None
+
+        if photo_active or doc_active or reconciling:
+            if (photo_active and photo_paused and not (doc_active and not doc_paused)) or (
+                doc_active and doc_paused and not (photo_active and not photo_paused)
+            ):
+                return ("Paused", "paused", "Indexing paused", None)
+            if reconciling and not (photo_active or doc_active):
+                return ("Re-syncing...", "indexing", "Checking for changes...", None)
+            return ("Indexing...", "indexing", "Scanning & indexing...", None)
+
+        error_detail = self._root_errors.get(norm)
+        if error_detail:
+            return ("Needs attention", "error", "Indexing error", error_detail)
+
+        if photo_count > 0 or doc_count > 0:
+            return ("Indexed", "ready", self._format_updated(newest_mtime_ns), None)
+
+        if norm in self._completed_roots:
+            return ("No matching files", "idle", "0 photos · 0 docs", None)
+
+        return ("Not indexed", "idle", "No indexed files yet", None)
+
+    @staticmethod
+    def _apply_row_status(
+        row: QWidget,
+        badge_text: str,
+        badge_state: str,
+        updated_text: str,
+        error_detail: str | None,
+    ) -> None:
+        status_badge = getattr(row, "_status_badge", None)
+        updated_lbl = getattr(row, "_updated_lbl", None)
+        if isinstance(status_badge, QLabel):
+            status_badge.setText(badge_text)
+            if status_badge.property("state") != badge_state:
+                status_badge.setProperty("state", badge_state)
+                status_badge.style().unpolish(status_badge)
+                status_badge.style().polish(status_badge)
+            status_badge.setToolTip(error_detail or badge_text)
+        if isinstance(updated_lbl, QLabel):
+            updated_lbl.setText(updated_text)
+            updated_lbl.setToolTip(error_detail or updated_text)
+
+    def _refresh_row_statuses(self) -> None:
         for index in range(self._folder_list.count()):
             item = self._folder_list.item(index)
             row = self._folder_list.itemWidget(item)
-            if row is not None:
-                row.setProperty("selected", item.isSelected())
-                row.style().unpolish(row)
-                row.style().polish(row)
+            if row is None:
+                continue
+            path_str = getattr(row, "_path_str", None)
+            if not path_str:
+                continue
+            badge_text, badge_state, updated_text, error_detail = self._compute_row_status(
+                path_str,
+                int(getattr(row, "_photo_count", 0)),
+                int(getattr(row, "_doc_count", 0)),
+                getattr(row, "_newest_mtime_ns", None),
+            )
+            self._apply_row_status(row, badge_text, badge_state, updated_text, error_detail)
+
+    @staticmethod
+    def _format_sync_time(dt: datetime) -> str:
+        today = datetime.now().date()
+        if dt.date() == today:
+            return dt.strftime("%I:%M %p").lstrip("0")
+        if (today - dt.date()).days == 1:
+            return "Yesterday"
+        return dt.strftime("%b %d").replace(" 0", " ")
 
     def _format_updated(self, newest_mtime_ns: int | None) -> str:
         if newest_mtime_ns:
@@ -535,7 +665,7 @@ class FoldersView(QWidget):
 
         checkbox = QCheckBox()
         checkbox.setAccessibleName(f"Select {display_name}")
-        checkbox.toggled.connect(lambda checked, i=item: (i.setSelected(checked), self._update_selection_footer()))
+        checkbox.toggled.connect(lambda checked, i=item: self._on_row_checkbox_toggled(i, checked))
         lay.addWidget(checkbox)
 
         folder_icon = QLabel()
@@ -549,9 +679,14 @@ class FoldersView(QWidget):
         identity.setSpacing(4)
         name_lbl = QLabel(display_name)
         name_lbl.setObjectName("FolderName")
-        path_lbl = QLabel(path_str)
+        path_lbl = QLabel()
         path_lbl.setObjectName("FolderPath")
         path_lbl.setMaximumWidth(260)
+        elided_path = path_lbl.fontMetrics().elidedText(
+            path_str, Qt.TextElideMode.ElideMiddle, 256
+        )
+        path_lbl.setText(elided_path)
+        path_lbl.setToolTip(path_str)
         identity.addWidget(name_lbl)
         identity.addWidget(path_lbl)
         lay.addLayout(identity, 2)
@@ -604,10 +739,14 @@ class FoldersView(QWidget):
 
         status = QVBoxLayout()
         status.setSpacing(7)
-        status_badge = QLabel("Up to date")
+        badge_text, badge_state, updated_text, error_detail = self._compute_row_status(
+            path_str, photo_count, doc_count, newest_mtime_ns
+        )
+        status_badge = QLabel(badge_text)
         status_badge.setProperty("class", "folderStatus")
+        status_badge.setProperty("state", badge_state)
         status_badge.setFixedHeight(22)
-        updated = QLabel(self._format_updated(newest_mtime_ns))
+        updated = QLabel(updated_text)
         updated.setObjectName("FolderUpdated")
         updated.setFixedHeight(18)
         status.addWidget(status_badge)
@@ -617,13 +756,14 @@ class FoldersView(QWidget):
         status_wrap.setLayout(status)
         lay.addWidget(status_wrap)
 
-        more = QPushButton("...")
-        more.setAccessibleName(f"More actions for {display_name}")
-        more.setToolTip("More actions")
-        more.setProperty("class", "rowActionBtn")
-        more.setFixedSize(34, 34)
-        more.clicked.connect(lambda _checked=False, i=item: self._folder_list.setCurrentItem(i))
-        lay.addWidget(more)
+        row._checkbox = checkbox
+        row._status_badge = status_badge
+        row._updated_lbl = updated
+        row._path_str = path_str
+        row._photo_count = photo_count
+        row._doc_count = doc_count
+        row._newest_mtime_ns = newest_mtime_ns
+        self._apply_row_status(row, badge_text, badge_state, updated_text, error_detail)
 
         self._folder_rows[os.path.normcase(path_str)] = row
         return item
@@ -672,6 +812,7 @@ class FoldersView(QWidget):
                 if child.objectName() == "WatchedFoldersTitle":
                     child.setText(f"Watched Folders ({len(merged)})")
                     break
+        self._update_selection_footer()
         self._update_count_labels()
 
     def _update_count_labels(self) -> None:
@@ -763,10 +904,28 @@ class FoldersView(QWidget):
             for r in self.container.doc_root_repo.list_roots()
         }
         self._summary_roots._value_label.setText(str(len(merged_paths)))
-        if any_bg_active:
-            self._summary_sync._value_label.setText("Syncing")
+        if self._reconcile_worker is not None:
+            self._summary_sync._value_label.setText("Re-syncing")
+        elif any_bg_active:
+            all_active_paused = (
+                (n_photo_workers > 0 or bool(p_status.current_file) or p_status.queued > 0)
+                and photo_paused
+                and not ((n_doc_workers > 0 or bool(d_status.indexing)) and not doc_paused)
+            ) or (
+                (n_doc_workers > 0 or bool(d_status.indexing))
+                and doc_paused
+                and not ((n_photo_workers > 0 or bool(p_status.current_file) or p_status.queued > 0) and not photo_paused)
+            )
+            self._summary_sync._value_label.setText("Paused" if all_active_paused else "Indexing")
+        elif self._last_sync_error:
+            self._summary_sync._value_label.setText("Error")
+        elif self._last_sync_at is not None:
+            self._summary_sync._value_label.setText(self._format_sync_time(self._last_sync_at))
+        elif photos > 0 or docs > 0:
+            self._summary_sync._value_label.setText("Indexed")
         else:
-            self._summary_sync._value_label.setText("Just now")
+            self._summary_sync._value_label.setText("Never")
+        self._refresh_row_statuses()
 
     def _toggle_pause_photos(self) -> None:
         if self.container.pipeline.is_paused:
@@ -815,8 +974,12 @@ class FoldersView(QWidget):
         self._emit_busy_state()
 
     def _launch_photo_worker(self, folder: str) -> None:
+        norm = os.path.normcase(os.path.normpath(folder))
+        self._root_errors.pop(norm, None)
+        self._last_sync_error = None
         worker = make_qt_index_worker(self.container, folder, "photos")
         self._active_photo_workers.add(worker)
+        self._active_photo_roots[worker] = norm
         worker.signals.finished.connect(lambda k, s, w=worker: self._on_photo_done(w, k, s))
         worker.signals.failed.connect(lambda err, w=worker: self._on_photo_failed(w, err))
         self._photo_prog_lbl.setText(f"Starting photo index: {Path(folder).name}...")
@@ -825,8 +988,12 @@ class FoldersView(QWidget):
         self._pool.start(worker)
 
     def _launch_doc_worker(self, folder: str) -> None:
+        norm = os.path.normcase(os.path.normpath(folder))
+        self._root_errors.pop(norm, None)
+        self._last_sync_error = None
         worker = make_qt_index_worker(self.container, folder, "docs")
         self._active_doc_workers.add(worker)
+        self._active_doc_roots[worker] = norm
         worker.signals.finished.connect(lambda k, s, w=worker: self._on_doc_done(w, k, s))
         worker.signals.failed.connect(lambda err, w=worker: self._on_doc_failed(w, err))
         self._doc_prog_lbl.setText(f"Starting document index: {Path(folder).name}...")
@@ -836,8 +1003,14 @@ class FoldersView(QWidget):
 
     def _on_photo_done(self, worker, _kind: str, summary: dict) -> None:
         self._active_photo_workers.discard(worker)
+        norm = self._active_photo_roots.pop(worker, None)
         if self._shutting_down:
             return
+        if norm:
+            self._completed_roots.add(norm)
+            self._root_errors.pop(norm, None)
+        self._last_sync_at = datetime.now()
+        self._last_sync_error = None
         self.container.monitor.sync_roots()
         indexed = summary.get("indexed", 0)
         skipped = summary.get("skipped", 0)
@@ -848,8 +1021,12 @@ class FoldersView(QWidget):
 
     def _on_photo_failed(self, worker, err: str) -> None:
         self._active_photo_workers.discard(worker)
+        norm = self._active_photo_roots.pop(worker, None)
         if self._shutting_down:
             return
+        if norm:
+            self._root_errors[norm] = err
+        self._last_sync_error = err
         logger.error("Photo indexing failed: %s", err)
         self.show_error(f"Photo indexing failed: {err}")
         self._update_count_labels()
@@ -857,16 +1034,26 @@ class FoldersView(QWidget):
 
     def _on_doc_done(self, worker, _kind: str, summary: dict) -> None:
         self._active_doc_workers.discard(worker)
+        norm = self._active_doc_roots.pop(worker, None)
         if self._shutting_down:
             return
         indexed = summary.get("indexed", 0)
         skipped = summary.get("skipped", 0)
         failed = summary.get("failed", 0)
         if failed > 0:
+            err_msg = f"{failed} file(s) failed to index."
+            if norm:
+                self._root_errors[norm] = err_msg
+            self._last_sync_error = err_msg
             self.show_error(
                 f"Document indexing finished with {failed} failed file(s) ({indexed} indexed, {skipped} unchanged)."
             )
         else:
+            if norm:
+                self._completed_roots.add(norm)
+                self._root_errors.pop(norm, None)
+            self._last_sync_at = datetime.now()
+            self._last_sync_error = None
             self._show_banner(
                 f"Document indexing complete — {indexed} indexed, {skipped} unchanged."
             )
@@ -876,22 +1063,59 @@ class FoldersView(QWidget):
 
     def _on_doc_failed(self, worker, err: str) -> None:
         self._active_doc_workers.discard(worker)
+        norm = self._active_doc_roots.pop(worker, None)
         if self._shutting_down:
             return
+        if norm:
+            self._root_errors[norm] = err
+        self._last_sync_error = err
         logger.error("Document indexing failed: %s", err)
         self.show_error(f"Document indexing failed: {err}")
         self._update_count_labels()
         self._emit_busy_state()
 
+    def _build_remove_confirmation_dialog(self, folder_names: list[str]) -> ConfirmDialog:
+        if len(folder_names) == 1:
+            title = "Remove watched folder?"
+            message = (
+                f'Stop watching "{folder_names[0]}" and remove its photos and documents '
+                "from the SmartVault index?\n\n"
+                "Your original files on disk will not be deleted or modified."
+            )
+        else:
+            title = f"Remove {len(folder_names)} watched folders?"
+            message = (
+                f"Stop watching {len(folder_names)} selected folders and remove their photos "
+                "and documents from the SmartVault index?\n\n"
+                "Your original files on disk will not be deleted or modified."
+            )
+        return ConfirmDialog(
+            title,
+            message,
+            confirm_text="Remove from Watch",
+            cancel_text="Cancel",
+            destructive=True,
+            parent=self,
+        )
+
+    def _confirm_remove_folders(self, folder_names: list[str]) -> bool:
+        dlg = self._build_remove_confirmation_dialog(folder_names)
+        return dlg.exec() == QDialog.DialogCode.Accepted
+
     def _remove_selected_folder(self) -> None:
         items = self._folder_list.selectedItems()
         if not items:
-            item = self._folder_list.currentItem()
-            items = [item] if item is not None else []
-        if not items:
+            return
+        folder_names = [item.text() for item in items]
+        if not self._confirm_remove_folders(folder_names):
             return
         removed_count = 0
         for item in items:
+            path_str = item.data(_PATH_ROLE)
+            if path_str:
+                norm = os.path.normcase(os.path.normpath(str(path_str)))
+                self._root_errors.pop(norm, None)
+                self._completed_roots.discard(norm)
             ids = item.data(_IDS_ROLE) or (None, None)
             photo_id, doc_id = ids
             if photo_id is not None:
@@ -905,18 +1129,21 @@ class FoldersView(QWidget):
         self.counts_changed.emit()
         self._show_banner(
             f"Removed {removed_count} watched folder{'s' if removed_count != 1 else ''} "
-            "and cleaned up its photo & document index entries."
+            "from SmartVault (original files on disk were not modified)."
         )
 
     def reconcile_all(self) -> None:
         if self._reconcile_worker is not None:
             return
+        self._last_sync_error = None
+        self._root_errors.clear()
         self._btn_resync.setEnabled(False)
         self._show_banner("Re-syncing watched folders in parallel...")
         worker = make_qt_reconcile_worker(self.container)
         self._reconcile_worker = worker
         worker.signals.finished.connect(self._on_reconcile_done)
         worker.signals.failed.connect(self._on_reconcile_failed)
+        self._update_count_labels()
         self._emit_busy_state()
         self._pool.start(worker)
 
@@ -924,6 +1151,12 @@ class FoldersView(QWidget):
         self._reconcile_worker = None
         if self._shutting_down:
             return
+        self._last_sync_at = datetime.now()
+        self._last_sync_error = None
+        for index in range(self._folder_list.count()):
+            path_str = self._folder_list.item(index).data(_PATH_ROLE)
+            if path_str:
+                self._completed_roots.add(os.path.normcase(os.path.normpath(str(path_str))))
         self._btn_resync.setEnabled(True)
         self.refresh_lists()
         self.counts_changed.emit()
@@ -934,9 +1167,11 @@ class FoldersView(QWidget):
         self._reconcile_worker = None
         if self._shutting_down:
             return
+        self._last_sync_error = err
         self._btn_resync.setEnabled(True)
         logger.error("Re-sync failed: %s", err)
         self.show_error(f"Re-sync failed: {err}")
+        self._update_count_labels()
         self._emit_busy_state()
 
     def shutdown(self) -> None:
