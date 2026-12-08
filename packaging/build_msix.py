@@ -19,7 +19,16 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from sfs.__version__ import APP_DESCRIPTION, APP_EXE_NAME, APP_NAME, APP_SLUG, PUBLISHER_NAME, __version__  # noqa: E402
+from sfs.__version__ import (  # noqa: E402
+    APP_DESCRIPTION,
+    APP_EXE_NAME,
+    APP_NAME,
+    MSIX_DISPLAY_NAME,
+    MSIX_IDENTITY_NAME,
+    MSIX_PUBLISHER_CN,
+    PUBLISHER_NAME,
+    __version__,
+)
 
 
 def to_msix_version(version: str) -> str:
@@ -175,18 +184,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Stage and build Microsoft Store .msix package")
     parser.add_argument(
         "--identity-name",
-        default=f"SmartVault.{APP_SLUG}",
-        help="Partner Center Package/Identity/Name (replace before Store upload)",
+        default=MSIX_IDENTITY_NAME,
+        help="Partner Center Package/Identity/Name",
     )
     parser.add_argument(
         "--publisher-cn",
-        default="CN=SmartVaultDev",
-        help="Partner Center Package/Identity/Publisher CN (replace before Store upload)",
+        default=MSIX_PUBLISHER_CN,
+        help="Partner Center Package/Identity/Publisher CN",
     )
     parser.add_argument(
         "--display-name",
-        default=APP_EXE_NAME,
-        help="Exact Partner Center reserved product name (e.g. SmartFetch)",
+        default=MSIX_DISPLAY_NAME,
+        help="Exact Partner Center reserved product name",
     )
     parser.add_argument(
         "--publisher-display",

@@ -81,13 +81,8 @@ jobs:
 
       - name: Build Microsoft Store Package (MSIX)
         shell: pwsh
-        env:
-          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
-          MSIX_PUBLISHER_CN: ${{ vars.MSIX_PUBLISHER_CN }}
         run: |
-          $idName = if ($env:MSIX_IDENTITY_NAME) { $env:MSIX_IDENTITY_NAME } else { "SmartVault.smartvault" }
-          $pubCn  = if ($env:MSIX_PUBLISHER_CN)  { $env:MSIX_PUBLISHER_CN }  else { "CN=SmartVaultDev" }
-          uv run python packaging/build_msix.py --identity-name "$idName" --publisher-cn "$pubCn"
+          uv run python packaging/build_msix.py
 
       - name: Generate latest.json update manifest
         shell: pwsh

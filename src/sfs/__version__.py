@@ -16,8 +16,11 @@ APP_MOTTO = "Find your Files at the Speed of Thought."
 APP_DESCRIPTION = "Find your Files at the Speed of Thought. Local, privacy-first semantic search for your photos, PDFs, and documents."
 APP_USER_MODEL_ID = "SmartFetch.Desktop.App"
 
-# Update these before publishing publicly to GitHub / Microsoft Partner Center
-PUBLISHER_NAME = "Smart Fetch"
+# Partner Center / Microsoft Store public manifest identity
+PUBLISHER_NAME = "Matrix Technologies"
+MSIX_IDENTITY_NAME = "MatrixTechnologies.SmartFetch"
+MSIX_PUBLISHER_CN = "CN=1D86D4FE-163B-44F5-809E-116751948BB5"
+MSIX_DISPLAY_NAME = "SmartFetch"
 GITHUB_REPO = ""  # e.g. "your-username/SmartFetch" — enables GitHub Releases update checks
 WEBSITE_URL = ""  # e.g. "https://smartfetch.example.com"
 PRIVACY_URL = ""  # e.g. "https://smartfetch.example.com/privacy"
