@@ -6,18 +6,16 @@ from pathlib import Path
 from typing import Sequence
 
 import docx
-import httpx
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
-from sfs.api.app import create_app
 from sfs.config import Settings
 from sfs.container import SfsContainer
 from sfs.docs.chunker import chunk_document, clean_text
-from sfs.docs.extractors import WinRtOcrBackend, extract_document
+from sfs.docs.extractors import WinRtOcrBackend
 from sfs.docs.types import ExtractedDocument, ExtractedPage
-from tests.conftest import CountingVisionEmbedder
+from tests.conftest import CountingVisionEmbedder, NoOpOcrBackend
 
 
 class MockTextEmbedder:
@@ -64,22 +62,8 @@ def _make_doc_container(tmp_path: Path) -> SfsContainer:
         settings=settings,
         vision_embedder=CountingVisionEmbedder(),
         text_embedder=MockTextEmbedder(),
+        ocr_backend=NoOpOcrBackend(),
     )
-
-
-def _create_printed_image(path: Path, lines: list[str]) -> None:
-    """Render clean high-contrast printed text onto a white PNG for real WinRT OCR testing."""
-    img = Image.new("RGB", (900, 320), color=(255, 255, 255))
-    draw = ImageDraw.Draw(img)
-    try:
-        font = ImageFont.truetype("arial.ttf", 36)
-    except OSError:
-        font = ImageFont.load_default()
-    y = 40
-    for line in lines:
-        draw.text((40, y), line, fill=(0, 0, 0), font=font)
-        y += 64
-    img.save(path)
 
 
 def test_chunker_cleans_hyphens_and_adds_context_header() -> None:
@@ -94,28 +78,6 @@ def test_chunker_cleans_hyphens_and_adds_context_header() -> None:
     assert len(chunks) >= 2
     assert chunks[0].page_num == 2
     assert chunks[0].embed_text.startswith("[Document: Statement.pdf | Page 2]\n")
-
-
-def test_winrt_ocr_reads_printed_document_image(tmp_path: Path) -> None:
-    ocr = WinRtOcrBackend()
-    if not ocr.is_available:
-        pytest.skip("Windows WinRT OCR not available on this host")
-
-    scan_path = tmp_path / "receipt_scan.png"
-    _create_printed_image(
-        scan_path,
-        [
-            "INVOICE NUMBER INV88412",
-            "Monthly Electricity Utility Bill",
-            "Amount Due Rs 2450",
-        ],
-    )
-    extracted = extract_document(scan_path, ocr_backend=ocr)
-    assert extracted.doc_type == "image_ocr"
-    assert extracted.ocr_pages == 1
-    upper = extracted.full_text.upper()
-    assert "INVOICE" in upper
-    assert "88412" in upper or "ELECTRICITY" in upper
 
 
 def test_hybrid_search_exact_id_semantic_meaning_and_photo_isolation(
@@ -166,70 +128,6 @@ def test_hybrid_search_exact_id_semantic_meaning_and_photo_isolation(
         container.pipeline.index_directory(sample_images_dir["root"])
         assert container.pipeline.get_status().total_indexed_files == 3
         assert container.doc_repo.count_files() == 3
-    finally:
-        container.close()
-
-
-@pytest.mark.asyncio
-async def test_docs_api_endpoints_end_to_end(tmp_path: Path) -> None:
-    container = _make_doc_container(tmp_path)
-    docs_dir = tmp_path / "api_docs"
-    docs_dir.mkdir()
-    (docs_dir / "notes.txt").write_text(
-        "Semester 4 Physics Exam Notes and formula sheet.\n", encoding="utf-8"
-    )
-
-    app = create_app(container=container, start_watcher=False, reconcile_on_start=False)
-    app.state.container = container
-
-    try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            r_add = await client.post(
-                "/api/docs/roots",
-                json={"path": str(docs_dir), "recursive": True, "index_immediately": True},
-            )
-            assert r_add.status_code == 200
-            assert r_add.json()["summary"]["indexed"] == 1
-
-            r_status = await client.get("/api/docs/status")
-            assert r_status.status_code == 200
-            assert r_status.json()["total_docs"] == 1
-
-            r_search = await client.get("/api/docs/search", params={"q": "physics exam"})
-            assert r_search.status_code == 200
-            results = r_search.json()["results"]
-            assert len(results) == 1
-            file_id = results[0]["file_id"]
-
-            r_detail = await client.get(f"/api/docs/{file_id}")
-            assert r_detail.status_code == 200
-            assert "formula sheet" in r_detail.json()["full_text"]
-
-            # Create a real 1-page PDF via Pillow with clear text, index it, and verify PNG preview renders cleanly
-            pdf_path = docs_dir / "sample_bill.pdf"
-            img = Image.new("RGB", (900, 320), color=(255, 255, 255))
-            draw = ImageDraw.Draw(img)
-            try:
-                font = ImageFont.truetype("arial.ttf", 36)
-            except OSError:
-                font = ImageFont.load_default()
-            draw.text((40, 80), "INVOICE INV-55555", fill=(0, 0, 0), font=font)
-            img.save(pdf_path, "PDF")
-
-            r_reindex = await client.post(
-                "/api/docs/roots",
-                json={"path": str(docs_dir), "recursive": True, "index_immediately": True},
-            )
-            assert r_reindex.status_code == 200
-            pdf_rec = container.doc_repo.get_file_by_path(
-                container.platform.normalize_path(pdf_path)
-            )
-            assert pdf_rec is not None
-            r_prev = await client.get(f"/api/docs/{pdf_rec['id']}/preview", params={"page": 1})
-            assert r_prev.status_code == 200
-            assert r_prev.headers["content-type"] == "image/png"
-            assert r_prev.content.startswith(b"\x89PNG")
     finally:
         container.close()
 

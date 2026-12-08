@@ -18,7 +18,7 @@ from sfs.config import Settings
 from sfs.container import SfsContainer
 from sfs.desktop.drag_drop import build_file_mime_data, extract_dropped_folders
 from sfs.desktop.main_window import SmartVaultWindow
-from tests.conftest import CountingVisionEmbedder
+from tests.conftest import CountingVisionEmbedder, NoOpOcrBackend
 from tests.test_docs_ocr import MockTextEmbedder
 
 
@@ -37,6 +37,7 @@ def window_container(tmp_path: Path):
         settings=settings,
         vision_embedder=CountingVisionEmbedder(),
         text_embedder=MockTextEmbedder(),
+        ocr_backend=NoOpOcrBackend(),
     )
     yield c
     c.close()

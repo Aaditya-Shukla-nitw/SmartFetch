@@ -129,7 +129,7 @@ def verify_db_and_window(tmp_dir: Path, *, check_window: bool = True) -> None:
     if icon is None or not icon.exists():
         raise FileNotFoundError("Bundled app_icon.ico not found")
 
-    settings = Settings(data_dir=tmp_dir / "data")
+    settings = Settings(data_dir=tmp_dir / "data", models_dir=tmp_dir / "models")
     container = SfsContainer(settings=settings)
     try:
         assert settings.db_path.exists(), "sfs.db was not created"

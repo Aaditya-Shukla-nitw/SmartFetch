@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import threading
 from pathlib import Path
 from typing import Protocol
@@ -11,6 +12,8 @@ from typing import Protocol
 from PIL import Image, ImageOps
 
 from sfs.docs.types import ExtractedDocument, ExtractedPage
+
+logger = logging.getLogger(__name__)
 
 
 class OcrBackend(Protocol):
@@ -23,10 +26,11 @@ class OcrBackend(Protocol):
 class WinRtOcrBackend:
     """Zero-download OCR using Windows 10/11 built-in Windows.Media.Ocr engine."""
 
-    def __init__(self) -> None:
+    def __init__(self, timeout_seconds: float = 15.0) -> None:
         self._lock = threading.Lock()
         self._checked = False
         self._available = False
+        self.timeout_seconds = max(0.05, float(timeout_seconds))
 
     @property
     def is_available(self) -> bool:
@@ -87,24 +91,19 @@ class WinRtOcrBackend:
         img.save(buf, format="PNG")
         png_bytes = buf.getvalue()
 
+        timeout = self.timeout_seconds
+
         def _run_in_fresh_loop() -> str:
             loop = asyncio.new_event_loop()
             try:
-                return loop.run_until_complete(self._recognize_png_bytes_async(png_bytes))
+                return loop.run_until_complete(
+                    asyncio.wait_for(self._recognize_png_bytes_async(png_bytes), timeout=timeout)
+                )
             finally:
                 loop.close()
 
-        # If called from a thread that already has a running asyncio loop (e.g. FastAPI async route),
-        # run the WinRT coroutine in a dedicated worker thread so it never collides.
-        try:
-            asyncio.get_running_loop()
-            has_running_loop = True
-        except RuntimeError:
-            has_running_loop = False
-
-        if not has_running_loop:
-            return _run_in_fresh_loop()
-
+        # Run WinRT OCR on a dedicated daemon thread with a hard join timeout so
+        # neither an active caller event loop nor a stalled WinRT COM call can hang indexing.
         result_holder: list[str] = []
         error_holder: list[BaseException] = []
 
@@ -114,10 +113,16 @@ class WinRtOcrBackend:
             except BaseException as exc:
                 error_holder.append(exc)
 
-        t = threading.Thread(target=_worker, daemon=True)
+        t = threading.Thread(target=_worker, name="sfs-winrt-ocr", daemon=True)
         t.start()
-        t.join()
+        t.join(timeout=timeout + 1.0)
+        if t.is_alive():
+            logger.warning("WinRT OCR timed out after %.1fs; skipping OCR for this image.", timeout)
+            return ""
         if error_holder:
+            if isinstance(error_holder[0], (TimeoutError, asyncio.TimeoutError)):
+                logger.warning("WinRT OCR timed out after %.1fs; skipping OCR for this image.", timeout)
+                return ""
             raise error_holder[0]
         return result_holder[0] if result_holder else ""
 

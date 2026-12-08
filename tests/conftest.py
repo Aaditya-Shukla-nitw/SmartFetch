@@ -101,6 +101,17 @@ class CountingVisionEmbedder:
         self.unload_calls += 1
 
 
+class NoOpOcrBackend:
+    """Fast offline OCR stub so unit/UI tests never invoke live Windows COM WinRT OCR."""
+
+    @property
+    def is_available(self) -> bool:
+        return False
+
+    def ocr_image(self, image) -> str:
+        return ""
+
+
 @pytest.fixture()
 def test_container(tmp_path: Path) -> SfsContainer:
     data_dir = tmp_path / ".sfs_test_data"
@@ -114,6 +125,7 @@ def test_container(tmp_path: Path) -> SfsContainer:
     container = SfsContainer(
         settings=settings,
         vision_embedder=CountingVisionEmbedder(),
+        ocr_backend=NoOpOcrBackend(),
     )
     yield container
     container.close()
