@@ -35,7 +35,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           uv run ruff check --select E9,F src tests
-          uv run pytest -v
+          uv run python -m pytest -v
 
       - name: Read app identity from src/sfs/__version__.py
         id: meta

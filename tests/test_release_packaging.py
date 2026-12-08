@@ -190,3 +190,14 @@ def test_pyinstaller_spec_bundles_schema_sql_and_all_sfs_data_files():
     dist_internal = repo_root / "dist" / APP_EXE_NAME / "_internal"
     if dist_internal.exists():
         assert (dist_internal / "sfs" / "storage" / "schema.sql").exists()
+
+
+def test_pyproject_pythonpath_includes_repo_root_for_direct_pytest_cli():
+    """Ensure `pytest` (not just `python -m pytest`) can import `tests.*` and `scripts.*` in CI."""
+    import tomllib
+
+    repo_root = Path(__file__).resolve().parents[1]
+    data = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+    pythonpath = data["tool"]["pytest"]["ini_options"]["pythonpath"]
+    assert "." in pythonpath
+    assert "src" in pythonpath
