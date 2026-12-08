@@ -36,3 +36,9 @@ description: Project guardrails, privacy boundary, git workflow, and Windows pit
 ## 5. Local Reference Skills (`skills/`)
 - Local Qt/PySide6 reference skills live in [`skills/`](skills/README.md): `skills/pyqt/` (with sub-skills `core`, `widgets`, `threading`, `dialogs`, `styling`, `testing`), `skills/qt-ui-design/`, and `skills/py-side6-gui-design/`.
 - Read the matching `SKILL.md` or reference guide when working on PySide6 layouts, threading/shutdown, QSS styling, accessibility, or UI audits. Project rules in `AGENTS.md` always take precedence if there is any conflict.
+
+## 6. Token & Workflow Hygiene
+- **Start with `docs/STATUS.md`:** Read [`docs/STATUS.md`](docs/STATUS.md) first on every new session instead of scanning long historical docs (`docs/HANDOFF.md`, full `plan.md`, or YAML traceability maps).
+- **Fast loop vs. pre-merge:** Use `.\dev.ps1 ui` (`-q --tb=short`) while iterating and `.\dev.ps1 lint` for quick checks; run the full `.\dev.ps1 test` suite only before merging or finalizing a phase.
+- **Targeted reads & modular UI:** Read only the specific files or line ranges needed (load `skills/` on-demand only). Keep new or refactored UI modules modular (<300 lines where practical).
+- **Delegate broad searches:** Offload broad codebase or web exploration to a `research` subagent so raw search dumps do not bloat the main conversation context.

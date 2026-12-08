@@ -1,0 +1,51 @@
+<#
+.SYNOPSIS
+    1-word task runner for SmartVault (NextGenFS) development.
+.EXAMPLE
+    .\dev.ps1 ui    # Fast desktop UI tests (-q --tb=short)
+    .\dev.ps1 test  # Full pre-merge pytest -v suite
+    .\dev.ps1 lint  # Ruff syntax/import check on src and tests
+    .\dev.ps1 run   # Launch SmartVault desktop app
+#>
+param(
+    [Parameter(Position = 0)]
+    [ValidateSet("ui", "test", "lint", "run")]
+    [string]$Task = "ui",
+
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [string[]]$ExtraArgs
+)
+
+$ErrorActionPreference = "Stop"
+$Python = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+if (-not (Test-Path $Python)) {
+    throw "Virtual environment not found at $Python"
+}
+
+$UiTests = @(
+    "tests/test_design_system.py",
+    "tests/test_desktop_window.py",
+    "tests/test_desktop_phase2.py",
+    "tests/test_desktop_phase3.py",
+    "tests/test_desktop_workers.py",
+    "tests/test_ui_shell_phase2.py"
+)
+
+switch ($Task) {
+    "ui" {
+        & $Python -m pytest -q --tb=short @UiTests @ExtraArgs
+        exit $LASTEXITCODE
+    }
+    "test" {
+        & $Python -m pytest -v @ExtraArgs
+        exit $LASTEXITCODE
+    }
+    "lint" {
+        & $Python -m ruff check --select E9,F src tests @ExtraArgs
+        exit $LASTEXITCODE
+    }
+    "run" {
+        & $Python -m sfs.cli desktop @ExtraArgs
+        exit $LASTEXITCODE
+    }
+}
