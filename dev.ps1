@@ -6,10 +6,11 @@
     .\dev.ps1 test  # Full pre-merge pytest -v suite
     .\dev.ps1 lint  # Ruff syntax/import check on src and tests
     .\dev.ps1 run   # Launch SmartVault desktop app
+    .\dev.ps1 snap  # Capture UI snapshots into .tmp_snapshots/ (add --native for real DPI)
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("ui", "test", "lint", "run")]
+    [ValidateSet("ui", "test", "lint", "run", "snap")]
     [string]$Task = "ui",
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -28,7 +29,8 @@ $UiTests = @(
     "tests/test_desktop_phase2.py",
     "tests/test_desktop_phase3.py",
     "tests/test_desktop_workers.py",
-    "tests/test_ui_shell_phase2.py"
+    "tests/test_ui_shell_phase2.py",
+    "tests/test_ui_geometry.py"
 )
 
 switch ($Task) {
@@ -46,6 +48,10 @@ switch ($Task) {
     }
     "run" {
         & $Python -m sfs.cli desktop @ExtraArgs
+        exit $LASTEXITCODE
+    }
+    "snap" {
+        & $Python (Join-Path $PSScriptRoot "scripts\capture_ui_snapshots.py") @ExtraArgs
         exit $LASTEXITCODE
     }
 }

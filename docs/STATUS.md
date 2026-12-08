@@ -4,7 +4,7 @@ _Updated: 2026-12-08_
 
 - **Branch:** `feat/ui-redesign-phase2-shell` (checkpoint `f233cc5`, stacked on `feat/publish-unified-sink-polish` → `feat/ui-redesign-phase1-foundation`)
 - **Tests:** 86 passed (`.\dev.ps1 test`)
-- **Commands:** `.\dev.ps1 ui` (fast UI), `.\dev.ps1 test` (full), `.\dev.ps1 lint` (Ruff), `.\dev.ps1 run` (app)
+- **Commands:** `.\dev.ps1 ui` (fast UI + geometry), `.\dev.ps1 snap` (UI screenshots, `--native` for real DPI), `.\dev.ps1 test` (full), `.\dev.ps1 lint` (Ruff), `.\dev.ps1 run` (app)
 
 ## Done
 - **Core engine:** Separate Visual Photo Search (`MobileCLIP-S0`) and Documents/OCR (`BGE-small` + FTS5 + WinRT OCR), lazy model load + 2-min idle unload (~300–400 MB RAM, ~0–1% idle CPU).

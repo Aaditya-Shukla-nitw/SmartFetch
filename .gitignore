@@ -22,3 +22,6 @@ build/
 Thumbs.db
 .vscode/
 .idea/
+
+# Temporary UI visual snapshots
+.tmp_snapshots/

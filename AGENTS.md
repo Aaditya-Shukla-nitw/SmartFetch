@@ -40,5 +40,7 @@ description: Project guardrails, privacy boundary, git workflow, and Windows pit
 ## 6. Token & Workflow Hygiene
 - **Start with `docs/STATUS.md`:** Read [`docs/STATUS.md`](docs/STATUS.md) first on every new session instead of scanning long historical docs (`docs/HANDOFF.md`, full `plan.md`, or YAML traceability maps).
 - **Fast loop vs. pre-merge:** Use `.\dev.ps1 ui` (`-q --tb=short`) while iterating and `.\dev.ps1 lint` for quick checks; run the full `.\dev.ps1 test` suite only before merging or finalizing a phase.
+- **Visual self-testing before user review:** After any UI change, run `.\dev.ps1 snap` (plus `.\dev.ps1 ui` geometry checks), inspect the generated PNGs yourself with `read_file` to catch visual defects, fix any issues, and share the screenshots in a visual-check artifact before asking the user to review.
+- **Evolve automations (`dev.ps1` / `scripts/`):** Whenever you run the same multi-step command or check more than twice across sessions (or see noisy output wasting tokens), add or update a clean 1-word command in `dev.ps1` (or a small helper in `scripts/`), keep `dev.ps1` documented, and note it in `docs/STATUS.md`. Never add speculative automations for one-off tasks.
 - **Targeted reads & modular UI:** Read only the specific files or line ranges needed (load `skills/` on-demand only). Keep new or refactored UI modules modular (<300 lines where practical).
 - **Delegate broad searches:** Offload broad codebase or web exploration to a `research` subagent so raw search dumps do not bloat the main conversation context.
