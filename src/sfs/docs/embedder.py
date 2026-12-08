@@ -8,6 +8,7 @@ from typing import Protocol, Sequence
 
 import numpy as np
 
+from sfs.platform.hf_env import ensure_windowed_stdio_and_hf_env
 from sfs.platform.memory import release_unused_memory
 
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
@@ -62,6 +63,7 @@ class OnnxBgeTextEmbedder:
         with self._lock:
             if self._session is not None and self._tokenizer is not None:
                 return
+            ensure_windowed_stdio_and_hf_env()
             from huggingface_hub import hf_hub_download
             import onnxruntime as ort
             from tokenizers import Tokenizer

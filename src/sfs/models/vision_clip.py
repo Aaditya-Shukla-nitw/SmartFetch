@@ -10,6 +10,7 @@ from typing import Sequence
 import numpy as np
 from PIL import Image
 
+from sfs.platform.hf_env import ensure_windowed_stdio_and_hf_env
 from sfs.platform.memory import release_unused_memory
 
 logger = logging.getLogger(__name__)
@@ -134,6 +135,7 @@ class MobileClipVisionEmbedder:
         self._ensure_text_session_and_tokenizer()
 
     def _download(self, filename: str) -> str:
+        ensure_windowed_stdio_and_hf_env()
         from huggingface_hub import hf_hub_download
 
         # Try local cache first (zero network latency / never hangs on HF Hub)

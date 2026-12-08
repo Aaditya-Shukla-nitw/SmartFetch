@@ -23,6 +23,7 @@ from sfs.desktop.platform_win import (
     set_windows_app_id,
 )
 from sfs.desktop.workers import IdleModelManager, shutdown_indexing_workers
+from sfs.platform.hf_env import ensure_windowed_stdio_and_hf_env
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +109,7 @@ def install_sigint_quit(
 
 def run_smartvault_window(data_dir: Path | None = None) -> int:
     """Launch the standalone resizable SmartVault PySide6 Desktop Window."""
+    ensure_windowed_stdio_and_hf_env()
     set_windows_app_id()
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName(APP_NAME)

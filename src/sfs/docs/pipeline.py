@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import threading
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+class ModelLoadError(RuntimeError):
+    """Raised when the local document embedding model fails to download or load."""
 
 from sfs.config import Settings
 from sfs.docs.chunker import chunk_document
@@ -163,7 +170,10 @@ class DocIndexingPipeline:
                         summary["cancelled"] = 1
                         break
                     summary[outcome] = summary.get(outcome, 0) + 1
+                except ModelLoadError:
+                    raise
                 except Exception:
+                    logger.exception("Document indexing failed for %s", fpath)
                     outcome = "failed"
                     summary["failed"] += 1
                 finally:
@@ -269,7 +279,11 @@ class DocIndexingPipeline:
         if self.is_root_cancelled(root_id):
             return "cancelled"
 
-        embeddings = self.text_embedder.embed_documents([c.embed_text for c in chunks])
+        try:
+            embeddings = self.text_embedder.embed_documents([c.embed_text for c in chunks])
+        except Exception as exc:
+            logger.exception("Document text embedder failed while indexing %s", fpath)
+            raise ModelLoadError(f"Document AI model failed: {exc}") from exc
         if self.is_root_cancelled(root_id):
             return "cancelled"
 

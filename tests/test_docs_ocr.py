@@ -278,3 +278,45 @@ def test_winrt_ocr_timeout_returns_empty_instead_of_hanging(monkeypatch: pytest.
 
     assert result == ""
     assert elapsed < 2.0, f"Expected quick timeout, took {elapsed:.2f}s"
+
+
+def test_doc_pipeline_surfaces_embedder_load_failure_instead_of_swallowing(tmp_path: Path) -> None:
+    """Regression: embedder download/load failures must abort and surface immediately, not loop silently."""
+    from sfs.docs.pipeline import ModelLoadError
+
+    class _FailingTextEmbedder:
+        dim = 16
+        is_ready = False
+        calls = 0
+
+        def embed_documents(self, texts):
+            self.calls += 1
+            raise RuntimeError("simulated model download failure")
+
+        def embed_query(self, query):
+            raise RuntimeError("simulated model download failure")
+
+        def unload(self) -> None:
+            pass
+
+    failing = _FailingTextEmbedder()
+    settings = Settings(data_dir=tmp_path / "data", models_dir=tmp_path / "models")
+    container = SfsContainer(
+        settings=settings,
+        vision_embedder=CountingVisionEmbedder(),
+        text_embedder=failing,  # type: ignore[arg-type]
+        ocr_backend=NoOpOcrBackend(),
+    )
+    try:
+        docs_dir = tmp_path / "docs"
+        docs_dir.mkdir()
+        for i in range(5):
+            (docs_dir / f"doc_{i}.txt").write_text(f"Sample document number {i} with text.\n", encoding="utf-8")
+
+        with pytest.raises(ModelLoadError, match="simulated model download failure"):
+            container.doc_pipeline.index_directory(docs_dir)
+
+        # Aborted on the very first file instead of silently looping through all 5
+        assert failing.calls == 1
+    finally:
+        container.close()

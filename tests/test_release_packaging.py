@@ -302,3 +302,22 @@ def test_release_workflow_passes_release_notes_via_env_and_verifies_msix():
     assert '--notes "$env:RELEASE_NOTES"' in wf_text
     assert '--notes "${{ inputs.release_notes }}"' not in wf_text
     assert "Test-Path $msix" in wf_text
+
+
+def test_windowed_none_stdio_does_not_crash_hf_progress_bar(monkeypatch: pytest.MonkeyPatch):
+    """Regression: PyInstaller console=False sets sys.stdout/stderr=None; HF tqdm must not crash."""
+    import sys
+
+    from huggingface_hub.file_download import _get_progress_bar_context
+
+    from sfs.platform.hf_env import ensure_windowed_stdio_and_hf_env
+
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+
+    ensure_windowed_stdio_and_hf_env()
+    assert sys.stdout is not None
+    assert sys.stderr is not None
+
+    with _get_progress_bar_context(desc="tokenizer.json", log_level=20, total=1000, initial=0) as bar:
+        bar.update(250)
