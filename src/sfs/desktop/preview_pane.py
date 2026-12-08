@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from sfs.container import SfsContainer
 from sfs.core.types import SearchResult
+from sfs.desktop.design import fluent_icon
 from sfs.desktop.drag_drop import start_file_drag
 from sfs.desktop.preview_popup import (
     copy_file_to_clipboard,
@@ -144,19 +145,24 @@ class PreviewPane(QFrame):
         title_col.setSpacing(1)
         self._title_lbl = QLabel("Preview")
         self._title_lbl.setProperty("class", "resultTitle")
+        self._title_lbl.setMinimumWidth(0)
         self._sub_lbl = QLabel("Drag header to attach to any app")
         self._sub_lbl.setProperty("class", "resultMeta")
+        self._sub_lbl.setMinimumWidth(0)
         title_col.addWidget(self._title_lbl)
         title_col.addWidget(self._sub_lbl)
 
-        btn_close = QPushButton("✕")
-        btn_close.setProperty("class", "topIconBtn")
-        btn_close.setToolTip("Close preview (Esc)")
-        btn_close.clicked.connect(self.close_pane)
+        self._btn_close = QPushButton()
+        self._btn_close.setProperty("class", "topIconBtn")
+        self._btn_close.setIcon(fluent_icon("close", size=16))
+        self._btn_close.setFixedSize(30, 30)
+        self._btn_close.setAccessibleName("Close preview")
+        self._btn_close.setToolTip("Close preview (Esc)")
+        self._btn_close.clicked.connect(self.close_pane)
 
         h_lay.addWidget(self._badge)
         h_lay.addLayout(title_col, 1)
-        h_lay.addWidget(btn_close)
+        h_lay.addWidget(self._btn_close)
         root.addWidget(self._header)
 
         # --- Toolbar (Page stepper + Editable Page SpinBox + Zoom + Actions) ---
@@ -166,9 +172,12 @@ class PreviewPane(QFrame):
         tb_lay.setContentsMargins(10, 6, 10, 6)
         tb_lay.setSpacing(6)
 
-        self._btn_prev = QPushButton("◀")
+        self._btn_prev = QPushButton()
         self._btn_prev.setProperty("class", "rowActionBtn")
-        self._btn_prev.setFixedWidth(28)
+        self._btn_prev.setIcon(fluent_icon("arrow_left", size=14))
+        self._btn_prev.setFixedSize(28, 28)
+        self._btn_prev.setAccessibleName("Previous page")
+        self._btn_prev.setToolTip("Previous page")
         self._btn_prev.clicked.connect(self._prev_page)
 
         self._page_spin = QSpinBox()
@@ -178,20 +187,27 @@ class PreviewPane(QFrame):
         self._page_spin.setMinimum(1)
         self._page_spin.setMaximum(1)
         self._page_spin.setFixedWidth(40)
+        self._page_spin.setAccessibleName("Current page number")
         self._page_spin.setToolTip("Type a page number to jump directly to that page")
         self._page_spin.valueChanged.connect(self._on_page_spin_changed)
 
         self._page_total_lbl = QLabel("/ 1")
         self._page_total_lbl.setProperty("class", "resultMeta")
 
-        self._btn_next = QPushButton("▶")
+        self._btn_next = QPushButton()
         self._btn_next.setProperty("class", "rowActionBtn")
-        self._btn_next.setFixedWidth(28)
+        self._btn_next.setIcon(fluent_icon("arrow_right", size=14))
+        self._btn_next.setFixedSize(28, 28)
+        self._btn_next.setAccessibleName("Next page")
+        self._btn_next.setToolTip("Next page")
         self._btn_next.clicked.connect(self._next_page)
 
-        self._btn_zoom_out = QPushButton("−")
+        self._btn_zoom_out = QPushButton()
         self._btn_zoom_out.setProperty("class", "rowActionBtn")
-        self._btn_zoom_out.setFixedWidth(26)
+        self._btn_zoom_out.setIcon(fluent_icon("zoom_out", size=14))
+        self._btn_zoom_out.setFixedSize(28, 28)
+        self._btn_zoom_out.setAccessibleName("Zoom out")
+        self._btn_zoom_out.setToolTip("Zoom out")
         self._btn_zoom_out.clicked.connect(self._zoom_out)
 
         self._zoom_lbl = QLabel("Fit")
@@ -199,13 +215,18 @@ class PreviewPane(QFrame):
         self._zoom_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._zoom_lbl.setMinimumWidth(36)
 
-        self._btn_zoom_in = QPushButton("+")
+        self._btn_zoom_in = QPushButton()
         self._btn_zoom_in.setProperty("class", "rowActionBtn")
-        self._btn_zoom_in.setFixedWidth(26)
+        self._btn_zoom_in.setIcon(fluent_icon("zoom_in", size=14))
+        self._btn_zoom_in.setFixedSize(28, 28)
+        self._btn_zoom_in.setAccessibleName("Zoom in")
+        self._btn_zoom_in.setToolTip("Zoom in")
         self._btn_zoom_in.clicked.connect(self._zoom_in)
 
         self._btn_fit = QPushButton("Fit")
         self._btn_fit.setProperty("class", "rowActionBtn")
+        self._btn_fit.setAccessibleName("Fit preview to width")
+        self._btn_fit.setToolTip("Fit preview to width")
         self._btn_fit.clicked.connect(self._zoom_fit)
 
         tb_lay.addWidget(self._btn_prev)
@@ -233,6 +254,8 @@ class PreviewPane(QFrame):
             ("text", self._tab_text),
         ):
             btn.setProperty("class", "previewTabBtn")
+            btn.setCheckable(True)
+            btn.setChecked(key == "preview")
             btn.setProperty("active", key == "preview")
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.clicked.connect(lambda _checked=False, k=key: self.set_active_tab(k))
@@ -348,7 +371,9 @@ class PreviewPane(QFrame):
             ("details", self._tab_details),
             ("text", self._tab_text),
         ):
-            btn.setProperty("active", tab_key == key)
+            is_active = tab_key == key
+            btn.setChecked(is_active)
+            btn.setProperty("active", is_active)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
@@ -360,6 +385,8 @@ class PreviewPane(QFrame):
             item = self._pages_lay.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
     def _build_page_placeholders(self, num_pages: int) -> None:
@@ -385,8 +412,13 @@ class PreviewPane(QFrame):
 
         p = Path(file_path)
         filename = p.name
-        self._title_lbl.setText(filename)
-        self._sub_lbl.setText("Drag header to attach • " + str(p.parent))
+        title_display = filename if len(filename) <= 34 else f"{filename[:16]}...{filename[-15:]}"
+        self._title_lbl.setText(title_display)
+        self._title_lbl.setToolTip(filename)
+        sub_full = "Drag header to attach • " + str(p.parent)
+        sub_display = sub_full if len(sub_full) <= 44 else f"{sub_full[:24]}...{sub_full[-17:]}"
+        self._sub_lbl.setText(sub_display)
+        self._sub_lbl.setToolTip(sub_full)
 
         if isinstance(payload, DocSearchResult):
             detail = self.container.doc_repo.get_detail(payload.file_id)

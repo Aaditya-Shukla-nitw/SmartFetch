@@ -227,3 +227,168 @@ def test_sidebar_docs_and_images_modes_and_clean_thread_shutdown(qapp, indexed_c
     win.close()
     assert not win.find_view._search_thread.isRunning()
     assert not win.find_view._thumb_thread.isRunning()
+
+
+def test_find_view_explicit_searching_and_failure_clears_previous_results(
+    qapp, indexed_container, monkeypatch
+) -> None:
+    """T006: Submitting a new query clears old results into searching state; failure never leaves stale results."""
+    from PySide6.QtWidgets import QLabel
+
+    from sfs.desktop.views.find_view import FindView, _DocResultRow
+
+    fv = FindView(indexed_container)
+    try:
+        # 1. Run a real query and wait for results
+        fv.set_query_and_search("electricity", mode="all")
+        deadline = time.monotonic() + 10.0
+        while fv._last_bundle is None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        assert fv._last_bundle is not None
+        assert len(fv._docs_inner.findChildren(_DocResultRow)) >= 1
+        assert fv._search_state == "results"
+
+        # 2. Submit a different query (hold worker so we can inspect searching state)
+        captured: list[tuple] = []
+        monkeypatch.setattr(
+            fv._search_thread,
+            "submit",
+            lambda q, mode, seq, limit=10: captured.append((q, mode, seq, limit)),
+        )
+        fv.set_query_and_search("quarterly audit")
+        qapp.processEvents()
+
+        assert fv._search_state == "searching"
+        assert fv._docs_inner.findChildren(_DocResultRow) == []
+        assert fv._selectable_frames == []
+        assert "quarterly audit" in fv._meta_lbl.text()
+        doc_texts = " ".join(lbl.text() for lbl in fv._docs_inner.findChildren(QLabel))
+        assert "quarterly audit" in doc_texts
+        assert fv._docs_col_count.text() == "Searching..."
+
+        # 3. Simulate search failure -> previous results stay cleared, error is visible
+        seq_id = captured[-1][2]
+        fv._on_search_failed(seq_id, "Simulated index lock error")
+        qapp.processEvents()
+
+        assert fv._search_state == "error"
+        assert fv._docs_inner.findChildren(_DocResultRow) == []
+        assert not fv._banner.isHidden()
+        assert "Simulated index lock error" in fv._banner_lbl.text()
+        assert fv._docs_col_count.text() == "Search error"
+    finally:
+        fv.shutdown()
+        fv.close()
+
+
+def test_find_view_keyboard_focus_navigation_and_preview_activation(
+    qapp, indexed_container
+) -> None:
+    """T007: Result rows/cards support keyboard focus, arrow navigation, and Enter/Space preview activation."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+
+    from sfs.desktop.views.find_view import FindView
+
+    fv = FindView(indexed_container)
+    fv.show()
+    try:
+        fv.set_query_and_search("electricity", mode="all")
+        deadline = time.monotonic() + 10.0
+        while fv._last_bundle is None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        qapp.processEvents()
+
+        assert len(fv._selectable_frames) >= 2
+        for frame in fv._selectable_frames:
+            assert frame.focusPolicy() == Qt.FocusPolicy.StrongFocus
+            assert frame.accessibleName()
+
+        first, second = fv._selectable_frames[0], fv._selectable_frames[1]
+        first.setFocus()
+        qapp.processEvents()
+
+        # Arrow Down moves focus to next visible result
+        down_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier)
+        first.keyPressEvent(down_ev)
+        qapp.processEvents()
+        assert second.hasFocus() or fv.focusWidget() is second
+
+        # Enter activates selection and opens inline preview for that item
+        enter_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
+        second.keyPressEvent(enter_ev)
+        qapp.processEvents()
+        assert second.property("selected") is True
+        assert not fv.preview_pane.isHidden()
+        assert fv.preview_pane._current_path == second.file_path
+
+        # Space on first item switches preview to first item
+        space_ev = QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
+        first.keyPressEvent(space_ev)
+        qapp.processEvents()
+        assert first.property("selected") is True
+        assert second.property("selected") is False
+        assert fv.preview_pane._current_path == first.file_path
+    finally:
+        fv.shutdown()
+        fv.close()
+
+
+def test_find_and_preview_checkable_semantics_and_accessible_icon_controls(
+    qapp, indexed_container
+) -> None:
+    """T008: Mode filters, list/grid toggles, preview tabs use checkable state; icon buttons have Fluent icons + names."""
+    from sfs.desktop.views.find_view import FindView
+
+    fv = FindView(indexed_container)
+    try:
+        # Mode tabs are checkable and mutually synchronized
+        assert fv._mode_buttons["all"].isCheckable()
+        assert fv._mode_buttons["all"].isChecked() is True
+        assert fv._mode_buttons["documents"].isChecked() is False
+
+        fv.set_mode("documents", trigger_search=False)
+        assert fv._mode_buttons["documents"].isChecked() is True
+        assert fv._mode_buttons["all"].isChecked() is False
+
+        # List/Grid toggles are checkable with accessible names
+        assert fv._btn_list.isCheckable() and fv._btn_list.isChecked() is True
+        assert fv._btn_grid.isCheckable() and fv._btn_grid.isChecked() is False
+        assert fv._btn_list.accessibleName() == "List layout"
+        assert fv._btn_grid.accessibleName() == "Grid layout"
+
+        fv.set_layout_mode("grid")
+        assert fv._btn_grid.isChecked() is True
+        assert fv._btn_list.isChecked() is False
+
+        # PreviewPane tabs are checkable
+        pp = fv.preview_pane
+        assert pp._tab_preview.isCheckable() and pp._tab_preview.isChecked() is True
+        assert pp._tab_details.isCheckable() and pp._tab_details.isChecked() is False
+        assert pp._tab_text.isCheckable() and pp._tab_text.isChecked() is False
+
+        pp.set_active_tab("details")
+        assert pp._tab_details.isChecked() is True
+        assert pp._tab_preview.isChecked() is False
+
+        pp.set_active_tab("text")
+        assert pp._tab_text.isChecked() is True
+        assert pp._tab_details.isChecked() is False
+
+        # Icon-only preview buttons use Fluent SVG icons (no raw Unicode text) + explicit accessible names
+        icon_controls = [
+            (pp._btn_close, "Close preview"),
+            (pp._btn_prev, "Previous page"),
+            (pp._btn_next, "Next page"),
+            (pp._btn_zoom_out, "Zoom out"),
+            (pp._btn_zoom_in, "Zoom in"),
+        ]
+        for btn, expected_name in icon_controls:
+            assert btn.text() == ""
+            assert not btn.icon().isNull()
+            assert btn.accessibleName() == expected_name
+    finally:
+        fv.shutdown()
+        fv.close()

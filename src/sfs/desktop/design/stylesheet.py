@@ -651,7 +651,7 @@ QPushButton.filterPill:hover {{
 QPushButton.filterPill:focus {{
     border: 2px solid {c.focus_ring};
 }}
-QPushButton.filterPill[active="true"] {{
+QPushButton.filterPill[active="true"], QPushButton.filterPill:checked {{
     background-color: {c.primary_soft};
     border-color: {c.primary_border};
     color: {c.primary};
@@ -669,7 +669,7 @@ QPushButton.viewToggleBtn {{
 QPushButton.viewToggleBtn:focus {{
     border: 2px solid {c.focus_ring};
 }}
-QPushButton.viewToggleBtn[active="true"] {{
+QPushButton.viewToggleBtn[active="true"], QPushButton.viewToggleBtn:checked {{
     background-color: {c.primary_soft};
     border-color: {c.primary_border};
     color: {c.primary};
@@ -683,6 +683,9 @@ QFrame.resultRow, QFrame.imageCard {{
 QFrame.resultRow:hover, QFrame.imageCard:hover {{
     background-color: {c.surface};
     border-color: {c.primary_border};
+}}
+QFrame.resultRow:focus, QFrame.imageCard:focus {{
+    border: 2px solid {c.focus_ring};
 }}
 QFrame.resultRow[selected="true"], QFrame.imageCard[selected="true"] {{
     background-color: {c.primary_soft};
@@ -802,7 +805,7 @@ QPushButton.previewTabBtn:hover {{
 QPushButton.previewTabBtn:focus {{
     color: {c.primary};
 }}
-QPushButton.previewTabBtn[active="true"] {{
+QPushButton.previewTabBtn[active="true"], QPushButton.previewTabBtn:checked {{
     border-bottom: 2px solid {c.primary};
     color: {c.primary};
 }}

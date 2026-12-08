@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QKeySequence, QMouseEvent, QPixmap, QShortcut
+from PySide6.QtGui import QCursor, QKeyEvent, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from sfs.container import SfsContainer
 from sfs.core.types import SearchResult
+from sfs.desktop.design import fluent_icon
 from sfs.desktop.drag_drop import start_file_drag
 from sfs.desktop.preview_pane import PreviewPane
 from sfs.desktop.preview_popup import (
@@ -84,10 +86,18 @@ def _doc_badge(doc_type: str, filename: str) -> tuple[str, str]:
     return (ext.lstrip(".").upper() or "TXT", "text")
 
 
+def _elide_middle(text: str, max_chars: int = 48) -> str:
+    if len(text) <= max_chars:
+        return text
+    keep = max(8, (max_chars - 3) // 2)
+    return f"{text[:keep]}...{text[-keep:]}"
+
+
 class _DraggableFileFrame(QFrame):
-    """Base QFrame supporting native Windows Drag-OUT, single-click select, and double-click open."""
+    """Base QFrame supporting native Windows Drag-OUT, keyboard focus/activation, single-click select, and double-click open."""
 
     selected = Signal(str, object)
+    navigate_requested = Signal(object, int)
 
     def __init__(self, file_path: str, payload: object, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -95,8 +105,11 @@ class _DraggableFileFrame(QFrame):
         self.payload = payload
         self._drag_start_pos: QPoint | None = None
         self.setProperty("selected", False)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(Path(file_path).name)
+        self.setAccessibleDescription("Press Enter or Space to open preview, or drag out to another app")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setToolTip("Drag out to WhatsApp, Gmail, Explorer or any app • Double-click to open")
+        self.setToolTip(f"{file_path}\nPress Enter/Space to preview • Drag out to another app • Double-click to open")
 
     def set_selected(self, value: bool) -> None:
         if self.property("selected") != value:
@@ -104,8 +117,25 @@ class _DraggableFileFrame(QFrame):
             self.style().unpolish(self)
             self.style().polish(self)
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        key = event.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.selected.emit(self.file_path, self.payload)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Down, Qt.Key.Key_Right):
+            self.navigate_requested.emit(self, 1)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_Left):
+            self.navigate_requested.emit(self, -1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
             self._drag_start_pos = event.position().toPoint()
             self.selected.emit(self.file_path, self.payload)
         super().mousePressEvent(event)
@@ -138,10 +168,15 @@ class _DocResultRow(_DraggableFileFrame):
     def __init__(self, item: DocSearchResult, on_copied, parent: QWidget | None = None) -> None:
         super().__init__(item.path, item, parent)
         self.setProperty("class", "resultRow")
+        self.setAccessibleName(f"Document: {item.filename}")
 
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 10)
-        lay.setSpacing(10)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 10, 12, 10)
+        outer.setSpacing(6)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(10)
 
         badge_text, badge_kind = _doc_badge(item.doc_type, item.filename)
         badge = QLabel(badge_text)
@@ -149,13 +184,16 @@ class _DocResultRow(_DraggableFileFrame):
         badge.setProperty("kind", badge_kind)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         badge.setFixedWidth(44)
-        lay.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
+        top.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
 
-        title = QLabel(item.filename)
+        title = QLabel(_elide_middle(item.filename, 46))
         title.setProperty("class", "resultTitle")
+        title.setToolTip(item.filename)
+        title.setWordWrap(True)
+        title.setMinimumWidth(0)
         text_col.addWidget(title)
 
         meta_parts = [_short_parent(item.path)]
@@ -168,6 +206,8 @@ class _DocResultRow(_DraggableFileFrame):
             meta_parts.append(mtime_str)
         meta_lbl = QLabel(" • ".join(meta_parts))
         meta_lbl.setProperty("class", "resultMeta")
+        meta_lbl.setWordWrap(True)
+        meta_lbl.setMinimumWidth(0)
         text_col.addWidget(meta_lbl)
 
         snippet = (item.snippet or "").strip().replace("\n", " ")
@@ -177,11 +217,15 @@ class _DocResultRow(_DraggableFileFrame):
             snip_lbl = QLabel(snippet)
             snip_lbl.setProperty("class", "resultSnippet")
             snip_lbl.setWordWrap(True)
+            snip_lbl.setMinimumWidth(0)
             text_col.addWidget(snip_lbl)
 
-        # Quick action buttons neatly underneath the snippet so they never clip on narrow windows
+        top.addLayout(text_col, 1)
+        outer.addLayout(top)
+
+        # Quick action buttons across the full row width so they never clip on narrow windows
         actions_row = QHBoxLayout()
-        actions_row.setContentsMargins(0, 4, 0, 0)
+        actions_row.setContentsMargins(0, 2, 0, 0)
         actions_row.setSpacing(6)
 
         btn_open = QPushButton("Open")
@@ -198,12 +242,10 @@ class _DocResultRow(_DraggableFileFrame):
         btn_copy.clicked.connect(lambda: (copy_file_to_clipboard(item.path), on_copied(item.filename)))
 
         for b in (btn_open, btn_exp, btn_copy):
-            b.setMinimumWidth(b.sizeHint().width())
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             actions_row.addWidget(b)
         actions_row.addStretch(1)
-        text_col.addLayout(actions_row)
-
-        lay.addLayout(text_col, 1)
+        outer.addLayout(actions_row)
 
 
 class _ImageResultRow(_DraggableFileFrame):
@@ -212,10 +254,16 @@ class _ImageResultRow(_DraggableFileFrame):
     def __init__(self, item: SearchResult, on_copied, parent: QWidget | None = None) -> None:
         super().__init__(item.path, item, parent)
         self.setProperty("class", "resultRow")
+        pct = int(max(0.0, min(1.0, item.similarity)) * 100)
+        self.setAccessibleName(f"Image: {item.filename}, visual match {pct} percent")
 
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 8, 12, 8)
-        lay.setSpacing(10)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 8, 12, 8)
+        outer.setSpacing(6)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(10)
 
         self.thumb_lbl = QLabel("IMG")
         self.thumb_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -223,24 +271,31 @@ class _ImageResultRow(_DraggableFileFrame):
         self.thumb_lbl.setStyleSheet(
             "background-color: #F3F5F8; border: 1px solid #E5E7EB; border-radius: 6px; color: #6B7280; font-size: 10px;"
         )
-        lay.addWidget(self.thumb_lbl)
+        top.addWidget(self.thumb_lbl)
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
-        title = QLabel(item.filename)
+        title = QLabel(_elide_middle(item.filename, 46))
         title.setProperty("class", "resultTitle")
+        title.setToolTip(item.filename)
+        title.setWordWrap(True)
+        title.setMinimumWidth(0)
         text_col.addWidget(title)
 
-        pct = int(max(0.0, min(1.0, item.similarity)) * 100)
         meta_parts = [_short_parent(item.path), f"Visual match {pct}%"]
         mtime_str = _format_mtime(item.mtime_ns)
         if mtime_str:
             meta_parts.append(mtime_str)
         meta = QLabel(" • ".join(meta_parts))
         meta.setProperty("class", "resultMeta")
+        meta.setWordWrap(True)
+        meta.setMinimumWidth(0)
         text_col.addWidget(meta)
+        top.addLayout(text_col, 1)
+        outer.addLayout(top)
+
         actions_row = QHBoxLayout()
-        actions_row.setContentsMargins(0, 3, 0, 0)
+        actions_row.setContentsMargins(0, 2, 0, 0)
         actions_row.setSpacing(6)
 
         btn_open = QPushButton("Open")
@@ -256,11 +311,10 @@ class _ImageResultRow(_DraggableFileFrame):
         btn_copy.clicked.connect(lambda: (copy_file_to_clipboard(item.path), on_copied(item.filename)))
 
         for b in (btn_open, btn_exp, btn_copy):
-            b.setMinimumWidth(b.sizeHint().width())
+            b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             actions_row.addWidget(b)
         actions_row.addStretch(1)
-        text_col.addLayout(actions_row)
-        lay.addLayout(text_col, 1)
+        outer.addLayout(actions_row)
 
     def set_thumbnail(self, pix: QPixmap) -> None:
         scaled = pix.scaled(
@@ -279,6 +333,8 @@ class _ImageResultCard(_DraggableFileFrame):
         super().__init__(item.path, item, parent)
         self.setProperty("class", "imageCard")
         self.setFixedWidth(214)
+        pct_a11y = int(max(0.0, min(1.0, item.similarity)) * 100)
+        self.setAccessibleName(f"Image card: {item.filename}, visual match {pct_a11y} percent")
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
@@ -350,6 +406,8 @@ class FindView(QWidget):
         self._mode: SearchMode = "all"
         self._layout_mode: ViewLayoutMode = "list"
         self._seq_id: int = 0
+        self._active_query: str = ""
+        self._search_state: Literal["idle", "searching", "results", "error"] = "idle"
         self._last_bundle: SearchBundle | None = None
         self._thumb_cache: dict[str, QPixmap] = {}
         self._thumb_targets: dict[str, list[_ImageResultRow | _ImageResultCard]] = {}
@@ -399,7 +457,7 @@ class FindView(QWidget):
         search_row.addWidget(btn_clear)
         layout.addLayout(search_row)
 
-        # --- Filter Tabs + List/Grid Toggle + Summary ---
+        # --- Filter Tabs + List/Grid Toggle ---
         controls_row = QHBoxLayout()
         controls_row.setSpacing(8)
 
@@ -407,7 +465,10 @@ class FindView(QWidget):
         for mode_key, label in _MODE_TABS:
             btn = QPushButton(label)
             btn.setProperty("class", "filterPill")
+            btn.setCheckable(True)
+            btn.setChecked(mode_key == self._mode)
             btn.setProperty("active", mode_key == self._mode)
+            btn.setAccessibleName(f"Filter: {label}")
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.clicked.connect(lambda _checked=False, m=mode_key: self.set_mode(m))
             controls_row.addWidget(btn)
@@ -415,23 +476,32 @@ class FindView(QWidget):
 
         controls_row.addStretch(1)
 
-        self._meta_lbl = QLabel("Type to search • Drag any result directly into WhatsApp, Gmail, or Explorer")
-        self._meta_lbl.setObjectName("MutedNote")
-        controls_row.addWidget(self._meta_lbl)
-
         self._btn_list = QPushButton("List")
         self._btn_list.setProperty("class", "viewToggleBtn")
+        self._btn_list.setCheckable(True)
+        self._btn_list.setChecked(True)
         self._btn_list.setProperty("active", True)
+        self._btn_list.setAccessibleName("List layout")
+        self._btn_list.setIcon(fluent_icon("list_view", size=14))
         self._btn_list.clicked.connect(lambda: self.set_layout_mode("list"))
 
         self._btn_grid = QPushButton("Grid")
         self._btn_grid.setProperty("class", "viewToggleBtn")
+        self._btn_grid.setCheckable(True)
+        self._btn_grid.setChecked(False)
         self._btn_grid.setProperty("active", False)
+        self._btn_grid.setAccessibleName("Grid layout")
+        self._btn_grid.setIcon(fluent_icon("grid_view", size=14))
         self._btn_grid.clicked.connect(lambda: self.set_layout_mode("grid"))
 
         controls_row.addWidget(self._btn_list)
         controls_row.addWidget(self._btn_grid)
         layout.addLayout(controls_row)
+
+        self._meta_lbl = QLabel("Type to search • Drag any result directly into WhatsApp, Gmail, or Explorer")
+        self._meta_lbl.setObjectName("MutedNote")
+        self._meta_lbl.setWordWrap(True)
+        layout.addWidget(self._meta_lbl)
 
         # --- Honest Error / Notice Banner ---
         self._banner = QFrame()
@@ -551,7 +621,9 @@ class FindView(QWidget):
     def set_mode(self, mode: SearchMode, *, trigger_search: bool = True) -> None:
         self._mode = mode
         for key, btn in self._mode_buttons.items():
-            btn.setProperty("active", key == mode)
+            is_active = key == mode
+            btn.setChecked(is_active)
+            btn.setProperty("active", is_active)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
         self._sync_panel_visibility()
@@ -560,6 +632,8 @@ class FindView(QWidget):
 
     def set_layout_mode(self, layout_mode: ViewLayoutMode) -> None:
         self._layout_mode = layout_mode
+        self._btn_list.setChecked(layout_mode == "list")
+        self._btn_grid.setChecked(layout_mode == "grid")
         self._btn_list.setProperty("active", layout_mode == "list")
         self._btn_grid.setProperty("active", layout_mode == "grid")
         for b in (self._btn_list, self._btn_grid):
@@ -593,6 +667,8 @@ class FindView(QWidget):
         self._search_input.blockSignals(True)
         self._search_input.clear()
         self._search_input.blockSignals(False)
+        self._active_query = ""
+        self._search_state = "idle"
         self._last_bundle = None
         self._show_banner("")
         self._meta_lbl.setText("Type to search • Drag any result directly into WhatsApp, Gmail, or Explorer")
@@ -602,8 +678,11 @@ class FindView(QWidget):
         if not text.strip():
             self._seq_id += 1
             self._debounce.stop()
+            self._active_query = ""
+            self._search_state = "idle"
             self._last_bundle = None
             self._show_banner("")
+            self._meta_lbl.setText("Type to search • Drag any result directly into WhatsApp, Gmail, or Explorer")
             self._render_empty_states()
             return
         self._debounce.start()
@@ -612,14 +691,20 @@ class FindView(QWidget):
         self._debounce.stop()
         q = self._search_input.text().strip()
         if not q:
+            self._active_query = ""
+            self._search_state = "idle"
             self._render_empty_states()
             return
         self._show_banner("")
         self._seq_id += 1
+        self._active_query = q
+        self._search_state = "searching"
+        self._last_bundle = None
+        self._render_searching_state(q)
         if self.idle_manager is not None:
             self.idle_manager.touch()
         self.query_submitted.emit(q)
-        self.search_busy_changed.emit(True, "Searching...")
+        self.search_busy_changed.emit(True, f'Searching "{q}"...')
         limit = 16 if self._mode != "all" else 10
         self._search_thread.submit(q, self._mode, self._seq_id, limit=limit)
 
@@ -627,6 +712,7 @@ class FindView(QWidget):
         if bundle.seq_id != self._seq_id:
             return  # Ignore stale response from older keystroke
         self.search_busy_changed.emit(False, "Ready")
+        self._search_state = "results"
         self._last_bundle = bundle
         self._render_bundle(bundle)
 
@@ -634,7 +720,10 @@ class FindView(QWidget):
         if seq_id != self._seq_id:
             return
         logger.error("Desktop search failed: %s", err)
+        self._search_state = "error"
+        self._last_bundle = None
         self.search_busy_changed.emit(False, "Ready")
+        self._render_error_state(self._active_query, err)
         self._show_banner(f"Search failed: {err}", is_error=True)
 
     @staticmethod
@@ -643,9 +732,66 @@ class FindView(QWidget):
             item = lay.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
             elif item.layout() is not None:
                 FindView._clear_layout(item.layout())
+
+    def _render_searching_state(self, query: str) -> None:
+        self._selectable_frames.clear()
+        self._thumb_targets.clear()
+        self._clear_layout(self._docs_list_lay)
+        self._clear_layout(self._images_container_lay)
+        self._docs_col_count.setText("Searching...")
+        self._images_col_count.setText("Searching...")
+        self._meta_lbl.setText(f'Searching for "{query}"...')
+
+        d_lbl = QLabel(f'Searching documents for "{query}"...')
+        d_lbl.setObjectName("MutedNote")
+        d_lbl.setWordWrap(True)
+        self._docs_list_lay.addWidget(d_lbl)
+        self._docs_list_lay.addStretch(1)
+
+        i_lbl = QLabel(f'Searching images for "{query}"...')
+        i_lbl.setObjectName("MutedNote")
+        i_lbl.setWordWrap(True)
+        self._images_container_lay.addWidget(i_lbl)
+        self._images_container_lay.addStretch(1)
+
+    def _render_error_state(self, query: str, err: str) -> None:
+        self._selectable_frames.clear()
+        self._thumb_targets.clear()
+        self._clear_layout(self._docs_list_lay)
+        self._clear_layout(self._images_container_lay)
+        self._docs_col_count.setText("Search error")
+        self._images_col_count.setText("Search error")
+        q_note = f' for "{query}"' if query else ""
+        self._meta_lbl.setText(f"Search failed{q_note}. Previous results were cleared.")
+
+        d_lbl = QLabel(f"Could not complete document search{q_note}: {err}")
+        d_lbl.setObjectName("MutedNote")
+        d_lbl.setWordWrap(True)
+        self._docs_list_lay.addWidget(d_lbl)
+        self._docs_list_lay.addStretch(1)
+
+        i_lbl = QLabel(f"Could not complete image search{q_note}: {err}")
+        i_lbl.setObjectName("MutedNote")
+        i_lbl.setWordWrap(True)
+        self._images_container_lay.addWidget(i_lbl)
+        self._images_container_lay.addStretch(1)
+
+    def _on_frame_navigate(self, current: _DraggableFileFrame, delta: int) -> None:
+        visible = [f for f in self._selectable_frames if f.isVisible()]
+        if not visible or current not in visible:
+            return
+        idx = visible.index(current)
+        nxt = visible[(idx + delta) % len(visible)]
+        nxt.setFocus(Qt.FocusReason.TabFocusReason)
+        if self._docs_inner.isAncestorOf(nxt):
+            self._docs_scroll.ensureWidgetVisible(nxt)
+        elif self._images_inner.isAncestorOf(nxt):
+            self._images_scroll.ensureWidgetVisible(nxt)
 
     def _render_empty_states(self) -> None:
         self._selectable_frames.clear()
@@ -697,21 +843,24 @@ class FindView(QWidget):
 
         # --- Render Documents & OCR ---
         if d_count == 0:
-            lbl = QLabel("No matching documents found.")
+            lbl = QLabel(f'No matching documents found for "{bundle.query}".')
             lbl.setObjectName("MutedNote")
+            lbl.setWordWrap(True)
             self._docs_list_lay.addWidget(lbl)
         else:
             for item in bundle.doc_results:
                 row = _DocResultRow(item, self._on_file_copied)
                 row.selected.connect(self._on_item_selected)
+                row.navigate_requested.connect(self._on_frame_navigate)
                 self._selectable_frames.append(row)
                 self._docs_list_lay.addWidget(row)
         self._docs_list_lay.addStretch(1)
 
         # --- Render Visual Images (List or Grid) ---
         if i_count == 0:
-            lbl = QLabel("No matching images found.")
+            lbl = QLabel(f'No matching images found for "{bundle.query}".')
             lbl.setObjectName("MutedNote")
+            lbl.setWordWrap(True)
             self._images_container_lay.addWidget(lbl)
             self._images_container_lay.addStretch(1)
         else:
@@ -725,6 +874,7 @@ class FindView(QWidget):
                 for idx, item in enumerate(bundle.image_results):
                     card = _ImageResultCard(item, self._on_file_copied)
                     card.selected.connect(self._on_item_selected)
+                    card.navigate_requested.connect(self._on_frame_navigate)
                     self._selectable_frames.append(card)
                     self._bind_thumbnail(item.path, card, paths_to_load)
                     grid.addWidget(card, idx // cols, idx % cols)
@@ -734,6 +884,7 @@ class FindView(QWidget):
                 for item in bundle.image_results:
                     row = _ImageResultRow(item, self._on_file_copied)
                     row.selected.connect(self._on_item_selected)
+                    row.navigate_requested.connect(self._on_frame_navigate)
                     self._selectable_frames.append(row)
                     self._bind_thumbnail(item.path, row, paths_to_load)
                     self._images_container_lay.addWidget(row)
