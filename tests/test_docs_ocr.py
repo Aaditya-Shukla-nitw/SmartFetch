@@ -326,3 +326,57 @@ def test_corrupt_pdf_docx_headers_filters_and_filename_boost(tmp_path: Path) -> 
         assert pdf_only == []
     finally:
         container.close()
+
+
+def test_multi_word_query_drops_single_word_fts_noise(tmp_path: Path) -> None:
+    """Regression: 3+ word queries must not return unrelated docs matching only 1 prefix word."""
+    container = _make_doc_container(tmp_path)
+    try:
+        docs_dir = tmp_path / "noise_docs"
+        docs_dir.mkdir()
+
+        # Unrelated textbook (orthogonal semantic vector) that only matches "smart*" via "smartphones"
+        (docs_dir / "networking_textbook.txt").write_text(
+            "Utility power grid ISPs provide mobile access to our smartphones and routers.\n",
+            encoding="utf-8",
+        )
+        # Real matching document that mentions multiple query terms
+        (docs_dir / "smart_fetch_brochure.txt").write_text(
+            "Smart Fetch lets you search local files at the speed of thought.\n",
+            encoding="utf-8",
+        )
+
+        summary = container.doc_pipeline.index_directory(docs_dir)
+        assert summary["indexed"] == 2
+
+        hits = container.doc_search_engine.search(
+            "smart fetch search at the speed of thought"
+        )
+        names = [h.filename for h in hits]
+        assert "smart_fetch_brochure.txt" in names
+        assert "networking_textbook.txt" not in names
+    finally:
+        container.close()
+
+
+def test_winrt_ocr_timeout_returns_empty_instead_of_hanging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: a stalled WinRT OCR call must time out cleanly instead of hanging forever."""
+    import asyncio
+    import time
+
+    ocr = WinRtOcrBackend(timeout_seconds=0.15)
+    ocr._checked = True
+    ocr._available = True
+
+    async def _stalled_recognize(_png_bytes: bytes) -> str:
+        await asyncio.sleep(5.0)
+        return "never"
+
+    monkeypatch.setattr(ocr, "_recognize_png_bytes_async", _stalled_recognize)
+
+    t0 = time.monotonic()
+    result = ocr.ocr_image(Image.new("RGB", (200, 100), color=(255, 255, 255)))
+    elapsed = time.monotonic() - t0
+
+    assert result == ""
+    assert elapsed < 2.0, f"Expected quick timeout, took {elapsed:.2f}s"

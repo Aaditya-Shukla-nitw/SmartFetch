@@ -22,7 +22,7 @@ class SearchEngine:
         vision_embedder: VisionEmbedder,
         candidate_pool: int = 100,
         min_similarity: float = 0.16,
-        relative_dropoff: float = 0.07,
+        relative_dropoff: float | None = None,
     ) -> None:
         self.platform = platform
         self.file_repo = file_repo
@@ -30,7 +30,9 @@ class SearchEngine:
         self.vision_embedder = vision_embedder
         self.candidate_pool = candidate_pool
         self.min_similarity = float(min_similarity)
-        self.relative_dropoff = float(relative_dropoff)
+        self.relative_dropoff = (
+            None if relative_dropoff is None else float(relative_dropoff)
+        )
 
     def _passes_filters(self, rec: FileRecord, sq: SearchQuery, norm_prefix: str | None) -> bool:
         if rec.status != "indexed":
@@ -68,7 +70,11 @@ class SearchEngine:
             sim = round(1.0 - float(hit["distance"]), 4)
             if sim < self.min_similarity:
                 continue
-            if top_sim is not None and sim < (top_sim - self.relative_dropoff):
+            if (
+                self.relative_dropoff is not None
+                and top_sim is not None
+                and sim < (top_sim - self.relative_dropoff)
+            ):
                 break
             for rec in self.file_repo.get_files_for_content_id(hit["content_id"]):
                 if not self._passes_filters(rec, sq, norm_prefix):

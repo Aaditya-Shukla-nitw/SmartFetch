@@ -164,3 +164,30 @@ def test_two_stage_binary_f16_matches_float32_top10_recall(tmp_path: Path) -> No
         assert avg_recall >= 0.98, f"Expected >= 0.98 top-10 recall, got {avg_recall:.2f}"
     finally:
         db.close()
+
+
+def test_user_temp_and_tmp_subfolders_are_indexed_while_appdata_is_excluded(
+    test_container: SfsContainer, tmp_path: Path
+) -> None:
+    """Regression: personal Downloads/temp and tmp folders must be indexed; AppData stays excluded."""
+    downloads = tmp_path / "Downloads"
+    temp_dir = downloads / "temp"
+    tmp_dir = downloads / "tmp"
+    appdata_dir = downloads / "AppData" / "Local" / "Temp"
+    temp_dir.mkdir(parents=True)
+    tmp_dir.mkdir(parents=True)
+    appdata_dir.mkdir(parents=True)
+
+    p_temp = temp_dir / "box.png"
+    p_tmp = tmp_dir / "poster.png"
+    p_appdata = appdata_dir / "system_cache.png"
+    _distinct_pattern_image(201).save(p_temp)
+    _distinct_pattern_image(202).save(p_tmp)
+    _distinct_pattern_image(203).save(p_appdata)
+
+    summary = test_container.pipeline.index_directory(downloads)
+    assert summary["indexed"] == 2
+    norm = test_container.platform.normalize_path
+    assert test_container.file_repo.get_by_path(norm(p_temp)) is not None
+    assert test_container.file_repo.get_by_path(norm(p_tmp)) is not None
+    assert test_container.file_repo.get_by_path(norm(p_appdata)) is None

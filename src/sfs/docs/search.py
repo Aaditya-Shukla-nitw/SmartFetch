@@ -89,6 +89,7 @@ class DocSearchEngine:
                     "rrf": 0.0,
                     "has_fts": False,
                     "has_vec": False,
+                    "vec_sim": 0.0,
                 },
             )
             entry["rrf"] += 1.0 / (_RRF_K + rank)
@@ -109,10 +110,12 @@ class DocSearchEngine:
                     "rrf": 0.0,
                     "has_fts": False,
                     "has_vec": False,
+                    "vec_sim": 0.0,
                 },
             )
             entry["rrf"] += 1.0 / (_RRF_K + rank)
             entry["has_vec"] = True
+            entry["vec_sim"] = max(float(entry["vec_sim"]), sim)
 
         # Exact-code boost when an alphanumeric token with digits appears verbatim
         code_tokens = [
@@ -122,18 +125,24 @@ class DocSearchEngine:
         ]
         # Multi-term coverage boost using meaningful content words (not stop words)
         query_words = [w.lower() for w in extract_query_terms(q)]
-        for entry in chunk_scores.values():
+        filtered_scores: dict[int, dict[str, Any]] = {}
+        for cid, entry in chunk_scores.items():
             lower_txt = entry["text"].lower()
-            if code_tokens and any(tok in lower_txt for tok in code_tokens):
+            has_code_hit = bool(code_tokens and any(tok in lower_txt for tok in code_tokens))
+            if has_code_hit:
                 entry["rrf"] += 0.025
-            if len(query_words) >= 2:
-                matched = sum(1 for w in query_words if w in lower_txt)
-                if matched > 0:
-                    entry["rrf"] += 0.015 * (matched / len(query_words))
+            matched = sum(1 for w in query_words if w in lower_txt) if query_words else 0
+            if len(query_words) >= 3:
+                has_strong_vec = float(entry["vec_sim"]) >= self.min_semantic_similarity
+                if not has_strong_vec and not has_code_hit and matched < 2:
+                    continue
+            if len(query_words) >= 2 and matched > 0:
+                entry["rrf"] += 0.015 * (matched / len(query_words))
+            filtered_scores[cid] = entry
 
         # Group by document (content_id), keeping the single best-scoring chunk/page per doc
         best_by_content: dict[int, dict[str, Any]] = {}
-        for entry in chunk_scores.values():
+        for entry in filtered_scores.values():
             content_id = entry["content_id"]
             prev = best_by_content.get(content_id)
             if prev is None or entry["rrf"] > prev["rrf"]:

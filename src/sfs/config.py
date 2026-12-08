@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     near_dup_max_hamming: int = 4
     binary_candidate_pool: int = 150
     vision_min_similarity: float = 0.16
-    vision_relative_dropoff: float = 0.07
+    vision_relative_dropoff: float | None = None
 
     # Supported image extensions & junk filtering
     supported_image_exts: set[str] = Field(
@@ -83,8 +83,6 @@ class Settings(BaseSettings):
             ".cargo",
             ".gradle",
             ".pytest_cache",
-            "temp",
-            "tmp",
             ".sfs_data",
         }
     )
