@@ -58,6 +58,13 @@ for winrt_pkg in (
     except Exception:
         pass
 
+# Bundle all non-Python package data files inside src/sfs (e.g. sfs/storage/schema.sql)
+SRC_SFS = ROOT / "src" / "sfs"
+for data_file in SRC_SFS.rglob("*"):
+    if data_file.is_file() and data_file.suffix not in {".py", ".pyc", ".pyo"}:
+        rel_dir = Path("sfs") / data_file.relative_to(SRC_SFS).parent
+        datas.append((str(data_file), str(rel_dir)))
+
 # Bundle the app icon so QWindow / tray can load it at runtime
 if ICON_PATH.exists():
     datas.append((str(ICON_PATH), "assets"))

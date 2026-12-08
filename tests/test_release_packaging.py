@@ -174,3 +174,15 @@ def test_msix_manifest_is_valid_xml_with_full_trust():
     assert 'Name="runFullTrust"' in xml_text
     assert f'Version="{mod.to_msix_version(__version__)}"' in xml_text
     assert root.tag.endswith("Package")
+
+
+def test_pyinstaller_spec_bundles_schema_sql_and_all_sfs_data_files():
+    repo_root = Path(__file__).resolve().parents[1]
+    spec_text = (repo_root / "packaging" / "smartvault.spec").read_text(encoding="utf-8")
+    assert "SRC_SFS.rglob" in spec_text
+    assert (repo_root / "src" / "sfs" / "storage" / "schema.sql").exists()
+
+    # If a built bundle exists locally, verify schema.sql is actually inside _internal/sfs/storage/
+    dist_internal = repo_root / "dist" / APP_NAME / "_internal"
+    if dist_internal.exists():
+        assert (dist_internal / "sfs" / "storage" / "schema.sql").exists()
