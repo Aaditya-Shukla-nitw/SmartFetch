@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
@@ -588,8 +588,11 @@ class FindView(QWidget):
             self._results_layout.setDirection(direction)
 
     def clear_search(self) -> None:
+        self._seq_id += 1
         self._debounce.stop()
+        self._search_input.blockSignals(True)
         self._search_input.clear()
+        self._search_input.blockSignals(False)
         self._last_bundle = None
         self._show_banner("")
         self._meta_lbl.setText("Type to search • Drag any result directly into WhatsApp, Gmail, or Explorer")
@@ -597,6 +600,7 @@ class FindView(QWidget):
 
     def _on_text_changed(self, text: str) -> None:
         if not text.strip():
+            self._seq_id += 1
             self._debounce.stop()
             self._last_bundle = None
             self._show_banner("")
@@ -626,7 +630,9 @@ class FindView(QWidget):
         self._last_bundle = bundle
         self._render_bundle(bundle)
 
-    def _on_search_failed(self, err: str) -> None:
+    def _on_search_failed(self, seq_id: int, err: str) -> None:
+        if seq_id != self._seq_id:
+            return
         logger.error("Desktop search failed: %s", err)
         self.search_busy_changed.emit(False, "Ready")
         self._show_banner(f"Search failed: {err}", is_error=True)

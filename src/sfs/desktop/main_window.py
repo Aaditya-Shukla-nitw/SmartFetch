@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
@@ -137,6 +137,7 @@ class SmartVaultWindow(QMainWindow):
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
+        # The sidebar stays fixed while the right-hand area swaps between pages.
         root_layout.addWidget(self._build_sidebar())
 
         # --- Right column: top bar, feedback host, stacked pages ---
@@ -167,6 +168,7 @@ class SmartVaultWindow(QMainWindow):
 
         # --- Pages ---
         self.home_view = HomeView()
+        # Pages emit user intent; this shell decides how navigation and cross-page actions work.
         self.home_view.navigate_requested.connect(self.navigate_to)
         self.home_view.search_requested.connect(self._on_search_requested)
         self.home_view.folders_dropped_on_home.connect(self._on_folders_dropped_on_home)
@@ -527,4 +529,5 @@ class SmartVaultWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self._feedback_timer.stop()
         self.find_view.shutdown()
+        self.folders_view.shutdown()
         super().closeEvent(event)

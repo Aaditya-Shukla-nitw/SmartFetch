@@ -32,3 +32,7 @@ description: Project guardrails, privacy boundary, git workflow, and Windows pit
 - **No fake or rubber-stamp tests:** Tests must exercise real production code paths and assert exact observable outcomes (never mock away the very behavior being verified, and never use loose assertions that would still pass when broken).
 - **No silent exception swallowing:** Never write bare `except Exception: pass` in UI or background workers. Always log unexpected errors with `logger.exception(...)` and surface actionable error status to the user in the UI.
 - **Offline Qt tests:** Run PySide6 tests with `QT_QPA_PLATFORM=offscreen` and local mock embedders (`CountingVisionEmbedder` / `MockTextEmbedder`) so tests stay fast and never depend on downloaded models.
+
+## 5. Local Reference Skills (`skills/`)
+- Local Qt/PySide6 reference skills live in [`skills/`](skills/README.md): `skills/pyqt/` (with sub-skills `core`, `widgets`, `threading`, `dialogs`, `styling`, `testing`), `skills/qt-ui-design/`, and `skills/py-side6-gui-design/`.
+- Read the matching `SKILL.md` or reference guide when working on PySide6 layouts, threading/shutdown, QSS styling, accessibility, or UI audits. Project rules in `AGENTS.md` always take precedence if there is any conflict.

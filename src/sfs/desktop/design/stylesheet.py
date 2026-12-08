@@ -301,14 +301,20 @@ QLabel.cardDesc {{
 }}
 
 /* --- Cards, Panels & Empty States --- */
-QFrame.panelCard, QFrame.actionCard, QFrame.emptyState {{
+QFrame.panelCard, QPushButton.actionCard, QFrame.emptyState {{
     background-color: {c.surface};
     border: 1px solid {c.border};
     border-radius: {r.card}px;
 }}
-QFrame.actionCard:hover {{
+QPushButton.actionCard {{
+    text-align: left;
+}}
+QPushButton.actionCard:hover {{
     background-color: {c.surface};
     border-color: {c.primary_border};
+}}
+QPushButton.actionCard:focus {{
+    border: 2px solid {c.focus_ring};
 }}
 QFrame.emptyState {{
     background-color: {c.surface};
@@ -444,28 +450,125 @@ QLabel#FeedbackBannerText[tone="error"], QLabel#InfoBannerText[error="true"] {{
 }}
 
 /* --- Folder Lists & Drop Zones --- */
+QLabel#WatchedFoldersTitle {{
+    color: {c.text_primary};
+    font-size: {t.card_heading.size_px}px;
+    font-weight: {t.card_heading.weight};
+}}
 QListWidget.folderList {{
-    background-color: {c.bg};
-    border: 1px solid {c.border};
+    background-color: {c.surface};
+    border: none;
     border-radius: {r.md}px;
     color: {c.text_primary};
     font-size: 13px;
     outline: none;
-    padding: {SPACE.xs}px;
+    padding: 0px;
+}}
+QListWidget.folderList[dragActive="true"] {{
+    background-color: {c.primary_soft};
+    border: 2px dashed {c.primary};
+    border-radius: {r.card}px;
 }}
 QListWidget.folderList:focus {{
     border: 2px solid {c.focus_ring};
 }}
 QListWidget.folderList::item {{
+    border: 1px solid {c.border};
+    border-bottom: 1px solid {c.border};
     border-radius: {r.sm}px;
-    padding: 8px 10px;
+    margin: 2px 0px;
+    padding: 0px;
 }}
 QListWidget.folderList::item:selected {{
     background-color: {c.primary_soft};
-    color: {c.primary};
+    border: 1px solid {c.primary_border};
+    color: {c.text_primary};
 }}
 QListWidget.folderList::item:hover:!selected {{
-    background-color: {c.hover};
+    background-color: {c.surface_subtle};
+}}
+QWidget.folderRow {{
+    background-color: {c.surface};
+    border-radius: {r.sm}px;
+}}
+QWidget.folderRow[selected="true"] {{
+    background-color: {c.primary_soft};
+}}
+QLabel#FolderDropCue {{
+    background-color: {c.primary};
+    color: {c.text_on_primary};
+    border: 1px solid {c.primary};
+    border-radius: {r.card}px;
+    font-size: 13px;
+    font-weight: 600;
+}}
+QLabel#FolderName {{
+    color: {c.text_primary};
+    font-size: 13px;
+    font-weight: 600;
+}}
+QLabel#FolderPath {{
+    color: {c.text_secondary};
+    font-size: 12px;
+}}
+QLabel#FolderCount {{
+    color: {c.text_secondary};
+    font-size: 12px;
+}}
+QLabel#FolderUpdated {{
+    color: {c.text_secondary};
+    font-size: 11px;
+}}
+QLabel.folderBadge,
+QLabel.folderBadgeOcr,
+QLabel.folderBadgeImage {{
+    border-radius: 10px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QLabel.folderBadge {{
+    background-color: {c.primary_soft};
+    color: {c.primary};
+}}
+QLabel.folderBadgeOcr {{
+    background-color: {c.success_soft};
+    color: {c.success};
+}}
+QLabel.folderBadgeImage {{
+    background-color: {c.primary_soft};
+    color: {c.primary};
+}}
+QLabel.folderStatus {{
+    background-color: {c.success_soft};
+    color: {c.success};
+    border-radius: 10px;
+    padding: 3px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QFrame.summaryMetric {{
+    background-color: {c.surface_subtle};
+    border: 1px solid {c.border};
+    border-radius: {r.card}px;
+}}
+QLabel#SummaryMetricValue {{
+    color: {c.text_primary};
+    font-size: 16px;
+    font-weight: 600;
+}}
+QLabel#SummaryMetricLabel {{
+    color: {c.text_secondary};
+    font-size: 11px;
+}}
+QLabel#HelpHeading {{
+    color: {c.text_primary};
+    font-size: 12px;
+    font-weight: 600;
+}}
+QLabel#HelpDescription {{
+    color: {c.text_secondary};
+    font-size: 11px;
 }}
 
 QFrame#FolderDropZone {{

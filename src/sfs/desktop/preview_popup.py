@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
+from typing import Literal
 
 from PySide6.QtCore import QMimeData, Qt, QUrl
 from PySide6.QtGui import QGuiApplication, QPixmap
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import (
 from qframelesswindow import AcrylicWindow
 
 from sfs.container import SfsContainer
-from sfs.desktop.workers import render_image_preview_png, render_pdf_page_png
+from sfs.desktop.workers import make_qt_preview_thread
 from sfs.docs.types import DocSearchResult
 
 
@@ -120,6 +121,11 @@ class PreviewPopup(AcrylicWindow):
         self._page_count: int = 1
         self._text_mode: bool = False
         self._full_text: str = ""
+        self._preview_seq_id = 0
+        self._preview_thread = make_qt_preview_thread()
+        self._preview_thread.preview_ready.connect(self._on_preview_ready)
+        self._preview_thread.preview_failed.connect(self._on_preview_failed)
+        self._preview_thread.start()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -240,6 +246,30 @@ class PreviewPopup(AcrylicWindow):
         else:
             self._canvas.setText("Preview unavailable")
 
+    def _request_preview(self, kind: Literal["pdf", "image"], page_num: int = 1) -> None:
+        self._preview_seq_id += 1
+        self._canvas.setPixmap(QPixmap())
+        self._canvas.setText("Loading preview...")
+        self._preview_thread.request_preview(
+            self._preview_seq_id,
+            kind,
+            self._current_path,
+            page_num=page_num,
+            scale=1.5,
+        )
+
+    def _on_preview_ready(self, seq_id: int, page_num: int, png_bytes: bytes) -> None:
+        if seq_id == self._preview_seq_id:
+            if self._doc_type == "pdf":
+                self._current_page = page_num
+                self._lbl_page.setText(f"Page {page_num} / {self._page_count}")
+            self._set_pixmap_bytes(png_bytes)
+
+    def _on_preview_failed(self, seq_id: int, error: str) -> None:
+        if seq_id == self._preview_seq_id:
+            self._canvas.setPixmap(QPixmap())
+            self._canvas.setText(f"Preview unavailable: {error}")
+
     def show_image(self, path: str, filename: str, subtitle: str = "") -> None:
         self._current_path = path
         self._doc_type = "photo"
@@ -250,15 +280,12 @@ class PreviewPopup(AcrylicWindow):
         self._pager_wrap.hide()
         self._text_view.hide()
         self._canvas.show()
-        try:
-            png = render_image_preview_png(path, max_size=(840, 740))
-            self._set_pixmap_bytes(png)
-        except Exception as exc:
-            self._canvas.setText(f"Cannot preview image: {exc}")
+        self._request_preview("image")
         self.show()
         self.raise_()
 
     def show_document(self, container: SfsContainer, hit: DocSearchResult) -> None:
+        self._preview_seq_id += 1
         self._current_path = hit.path
         self._doc_type = hit.doc_type
         self._current_page = max(1, hit.page_num)
@@ -290,6 +317,7 @@ class PreviewPopup(AcrylicWindow):
     def _apply_doc_view(self) -> None:
         self._btn_toggle_text.setText("Preview" if self._text_mode else "Text")
         if self._text_mode:
+            self._preview_seq_id += 1
             self._canvas.hide()
             self._pager_wrap.hide()
             self._text_view.show()
@@ -302,15 +330,10 @@ class PreviewPopup(AcrylicWindow):
             self._lbl_page.setText(f"Page {self._current_page} / {self._page_count}")
             self._btn_prev.setEnabled(self._current_page > 1)
             self._btn_next.setEnabled(self._current_page < self._page_count)
-            try:
-                png = render_pdf_page_png(self._current_path, self._current_page, scale=1.5)
-                self._set_pixmap_bytes(png)
-            except Exception as exc:
-                self._canvas.setText(f"PDF preview error: {exc}")
+            self._request_preview("pdf", self._current_page)
         elif self._doc_type == "image_ocr":
             self._pager_wrap.hide()
-            try:
-                png = render_image_preview_png(self._current_path, max_size=(840, 740))
-                self._set_pixmap_bytes(png)
-            except Exception as exc:
-                self._canvas.setText(f"Image preview error: {exc}")
+            self._request_preview("image")
+
+    def shutdown(self) -> None:
+        self._preview_thread.stop()

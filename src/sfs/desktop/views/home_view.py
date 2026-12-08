@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QCursor, QMouseEvent
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -25,9 +24,7 @@ _DEFAULT_RECENT = [
 ]
 
 
-class _ActionCard(QFrame):
-    clicked = Signal()
-
+class _ActionCard(QPushButton):
     def __init__(
         self,
         icon_kind: str,
@@ -39,6 +36,9 @@ class _ActionCard(QFrame):
         super().__init__(parent)
         self.setProperty("class", "actionCard")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(description)
         self.setMinimumHeight(118)
 
         layout = QVBoxLayout(self)
@@ -59,15 +59,10 @@ class _ActionCard(QFrame):
         layout.addWidget(desc_lbl)
         layout.addStretch(1)
 
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-        super().mouseReleaseEvent(event)
-
-
 class HomeView(QWidget):
     """Clean SmartVault Home screen with 4 action cards, recent searches, and quick folder drop zone."""
 
+    # Signals keep this page independent: the main window handles navigation and app-wide actions.
     navigate_requested = Signal(str)
     search_requested = Signal(str)
     folders_dropped_on_home = Signal(list)
@@ -79,6 +74,7 @@ class HomeView(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
+        # Put the page content inside a scroll area so it still fits in a shorter window.
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -113,7 +109,7 @@ class HomeView(QWidget):
             "Search by meaning, text or content",
             icon_color="#1A73E8",
         )
-        card_find.clicked.connect(lambda: self.navigate_requested.emit("find"))
+        card_find.clicked.connect(lambda _checked=False: self.navigate_requested.emit("find"))
 
         card_sort = _ActionCard(
             "organize",
@@ -121,7 +117,7 @@ class HomeView(QWidget):
             "Organize files using natural language",
             icon_color="#2563EB",
         )
-        card_sort.clicked.connect(lambda: self.navigate_requested.emit("organize"))
+        card_sort.clicked.connect(lambda _checked=False: self.navigate_requested.emit("organize"))
 
         card_ocr = _ActionCard(
             "ocr",
@@ -129,7 +125,7 @@ class HomeView(QWidget):
             "Find text inside PDFs, notes and scans",
             icon_color="#0284C7",
         )
-        card_ocr.clicked.connect(lambda: self.navigate_requested.emit("docs"))
+        card_ocr.clicked.connect(lambda _checked=False: self.navigate_requested.emit("docs"))
 
         card_col = _ActionCard(
             "collections",
@@ -137,7 +133,7 @@ class HomeView(QWidget):
             "Group related photos automatically",
             icon_color="#D97706",
         )
-        card_col.clicked.connect(lambda: self.navigate_requested.emit("collections"))
+        card_col.clicked.connect(lambda _checked=False: self.navigate_requested.emit("collections"))
 
         for card in (card_find, card_sort, card_ocr, card_col):
             cards_row.addWidget(card, 1)

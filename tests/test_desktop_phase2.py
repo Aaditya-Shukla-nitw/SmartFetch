@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import time
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -17,6 +17,7 @@ from sfs.config import Settings
 from sfs.container import SfsContainer
 from sfs.desktop.main_window import SmartVaultWindow
 from sfs.desktop.views.find_view import _DocResultRow, _ImageResultCard, _ImageResultRow
+from sfs.desktop.workers import SearchBundle
 from tests.conftest import CountingVisionEmbedder
 from tests.test_docs_ocr import MockTextEmbedder
 
@@ -180,6 +181,34 @@ def test_find_view_surfaces_search_errors_honestly_in_red_banner(
         assert not fv._banner.isHidden()
         assert fv._banner.property("error") is True
         assert "Corrupt index simulated" in fv._banner_lbl.text()
+    finally:
+        win.close()
+
+
+def test_find_view_discards_search_results_and_errors_after_query_is_cleared(
+    qapp, indexed_container
+) -> None:
+    win = SmartVaultWindow(indexed_container)
+    try:
+        fv = win.find_view
+        fv._search_input.setText("pending query")
+        stale_seq = fv._seq_id
+
+        fv.clear_search()
+        fv._on_search_finished(
+            SearchBundle(
+                query="pending query",
+                mode="documents",
+                seq_id=stale_seq,
+                elapsed_ms=1.0,
+            )
+        )
+        fv._on_search_failed(stale_seq, "stale failure")
+
+        assert fv._search_input.text() == ""
+        assert fv._last_bundle is None
+        assert fv._docs_col_count.text() == "0 matches"
+        assert fv._banner.isHidden()
     finally:
         win.close()
 

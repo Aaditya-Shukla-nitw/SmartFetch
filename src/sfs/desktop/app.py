@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import logging
 import os
 import signal
 import sys
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QThreadPool, QTimer, Signal
 from PySide6.QtWidgets import QApplication
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication
 from sfs.config import Settings
 from sfs.container import SfsContainer
 from sfs.desktop.main_window import SmartVaultWindow
-from sfs.desktop.workers import IdleModelManager
+from sfs.desktop.workers import IdleModelManager, shutdown_indexing_workers
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +26,9 @@ def _install_win32_ctrl_c_handler(on_ctrl_c) -> object | None:
         return None
     try:
         import ctypes
+        from ctypes import wintypes
 
-        handler_type = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
+        handler_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
 
         @handler_type
         def _ctrl_handler(ctrl_type: int) -> bool:
@@ -37,9 +38,14 @@ def _install_win32_ctrl_c_handler(on_ctrl_c) -> object | None:
                 return True
             return False
 
-        ctypes.windll.kernel32.SetConsoleCtrlHandler(_ctrl_handler, True)
+        set_console_handler = ctypes.windll.kernel32.SetConsoleCtrlHandler
+        set_console_handler.argtypes = [handler_type, wintypes.BOOL]
+        set_console_handler.restype = wintypes.BOOL
+        if not set_console_handler(_ctrl_handler, True):
+            raise ctypes.WinError()
         return _ctrl_handler  # Caller MUST keep reference alive so GC doesn't collect callback
-    except Exception:
+    except (AttributeError, OSError, TypeError):
+        logger.exception("Could not install the Windows console Ctrl+C handler")
         return None
 
 
@@ -53,7 +59,7 @@ def install_sigint_quit(
     force_exit_delay_s: float = 0.6,
 ) -> tuple[QTimer, dict[str, bool], object]:
     """Wire SIGINT + Win32 Console Ctrl+C so terminal Ctrl+C always closes Qt and exits promptly."""
-    interrupted = {"flag": False}
+    interrupted = {"flag": False, "cleanup_started": False}
 
     def _trigger_interrupt() -> None:
         if interrupted["flag"]:
@@ -63,7 +69,8 @@ def install_sigint_quit(
             # Guarantee terminal exits even if Qt main thread or C++ ONNX is blocked
             def _force_exit() -> None:
                 threading.Event().wait(force_exit_delay_s)
-                os._exit(130)
+                if not interrupted["cleanup_started"]:
+                    os._exit(130)
 
             threading.Thread(target=_force_exit, name="sfs-ctrlc-watchdog", daemon=True).start()
 
@@ -76,6 +83,7 @@ def install_sigint_quit(
     def _poll_sigint() -> None:
         if interrupted["flag"]:
             timer.stop()
+            interrupted["cleanup_started"] = True
             window.close()
             if callable(on_quit):
                 on_quit()
@@ -118,8 +126,6 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
     bridge.reconcile_failed.connect(window.folders_view.show_error)
 
     def _startup_bg() -> None:
-        from concurrent.futures import ThreadPoolExecutor
-
         if settings.preload_models_on_startup:
             warmup_errors: list[str] = []
 
@@ -141,11 +147,8 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
                         logger.exception("Document text model preload failed")
                         warmup_errors.append(f"Document model: {exc}")
 
-            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sfs-warmup") as pool:
-                f1 = pool.submit(_warm_vision)
-                f2 = pool.submit(_warm_doc)
-                f1.result()
-                f2.result()
+            _warm_vision()
+            _warm_doc()
 
             if warmup_errors:
                 bridge.warmup_failed.emit("Model startup error — " + "; ".join(warmup_errors))
@@ -172,17 +175,29 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
                 logger.exception("Startup document reconciliation failed")
                 rec_errors.append(f"Documents sync: {exc}")
 
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sfs-startup-rec") as pool:
-            r1 = pool.submit(_rec_photos)
-            r2 = pool.submit(_rec_docs)
-            r1.result()
-            r2.result()
+        photo_thread = threading.Thread(
+            target=_rec_photos,
+            name="sfs-startup-photo-reconcile",
+        )
+        doc_thread = threading.Thread(
+            target=_rec_docs,
+            name="sfs-startup-doc-reconcile",
+        )
+        photo_thread.start()
+        doc_thread.start()
+        photo_thread.join()
+        doc_thread.join()
 
         if rec_errors:
             bridge.reconcile_failed.emit("Startup sync error — " + "; ".join(rec_errors))
         bridge.reconciled.emit()
 
-    threading.Thread(target=_startup_bg, name="sfs-window-startup", daemon=True).start()
+    startup_thread = threading.Thread(
+        target=_startup_bg,
+        name="sfs-window-startup",
+        daemon=True,
+    )
+    startup_thread.start()
 
     # Idle RAM auto-unload check (defaults to 2 minutes, checked every 30s)
     idle_timer = QTimer()
@@ -199,13 +214,15 @@ def run_smartvault_window(data_dir: Path | None = None) -> int:
     finally:
         sig_timer.stop()
         idle_timer.stop()
+        window.find_view.shutdown()
+        window.folders_view.shutdown()
+        shutdown_indexing_workers(container)
+        startup_thread.join()
         QThreadPool.globalInstance().clear()
+        QThreadPool.globalInstance().waitForDone()
         try:
             container.close()
         except Exception:
             logger.exception("Error while closing SfsContainer on exit")
 
-    if interrupted["flag"] or QThreadPool.globalInstance().activeThreadCount() > 0:
-        # Exit immediately even if a background C++ ONNX/PDF call is still mid-batch
-        os._exit(0 if interrupted["flag"] else code)
-    return code
+    return 130 if interrupted["flag"] else code

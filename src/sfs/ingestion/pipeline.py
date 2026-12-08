@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import os
 import queue
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -542,11 +542,14 @@ class IndexingPipeline:
         )
         self._worker_thread.start()
 
-    def stop_worker(self, timeout: float = 5.0) -> None:
+    def stop_worker(self, timeout: float | None = None) -> None:
         self._stop_event.set()
         self._queue.put(None)
-        if self._worker_thread is not None:
-            self._worker_thread.join(timeout=timeout)
+        worker_thread = self._worker_thread
+        if worker_thread is not None:
+            worker_thread.join(timeout=timeout)
+            if worker_thread.is_alive():
+                raise TimeoutError("The indexing worker did not stop before the timeout.")
             self._worker_thread = None
 
     def enqueue_path(

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import io
 import logging
-from pathlib import Path
 import time
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
 logger = logging.getLogger(__name__)
@@ -170,11 +170,12 @@ def make_qt_search_thread(container: SfsContainer):
     and reuses one warm SQLite connection across unlimited consecutive searches.
     """
     import threading
+
     from PySide6.QtCore import QThread, Signal
 
     class _SearchThread(QThread):
         finished_search = Signal(object)
-        failed_search = Signal(str)
+        failed_search = Signal(int, str)
 
         def __init__(self) -> None:
             super().__init__()
@@ -191,7 +192,7 @@ def make_qt_search_thread(container: SfsContainer):
         def stop(self) -> None:
             self._stop = True
             self._event.set()
-            self.wait(2000)
+            self.wait()
 
         def run(self) -> None:
             while not self._stop:
@@ -211,15 +212,16 @@ def make_qt_search_thread(container: SfsContainer):
                         self.finished_search.emit(bundle)
                     except Exception as exc:
                         logger.exception("Desktop search failed for query=%r mode=%s", query, mode)
-                        self.failed_search.emit(str(exc))
+                        self.failed_search.emit(seq_id, str(exc))
 
     return _SearchThread()
 
 
 def make_qt_thumb_thread():
     """Create a persistent QThread that decodes small photo thumbnails off the main UI thread."""
-    from collections import deque
     import threading
+    from collections import deque
+
     from PySide6.QtCore import QThread, Signal
 
     class _ThumbThread(QThread):
@@ -244,7 +246,7 @@ def make_qt_thumb_thread():
         def stop(self) -> None:
             self._stop = True
             self._event.set()
-            self.wait(1500)
+            self.wait()
 
         def run(self) -> None:
             while not self._stop:
@@ -296,7 +298,8 @@ def make_qt_index_worker(container: SfsContainer, folder: str, kind: Literal["ph
 
 def make_qt_reconcile_worker(container: SfsContainer):
     """Create a QRunnable that reconciles Photo and Document roots in parallel threads."""
-    from concurrent.futures import ThreadPoolExecutor
+    import threading
+
     from PySide6.QtCore import QObject, QRunnable, Signal
 
     class _Signals(QObject):
@@ -310,12 +313,33 @@ def make_qt_reconcile_worker(container: SfsContainer):
 
         def run(self) -> None:
             try:
-                with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sfs-reconcile") as pool:
-                    fut_photos = pool.submit(container.reconciler.reconcile_all_roots)
-                    fut_docs = pool.submit(container.doc_pipeline.reconcile_all_roots)
-                    photo_sum = fut_photos.result()
-                    doc_sum = fut_docs.result()
-                self.signals.finished.emit({"photos": photo_sum, "docs": doc_sum})
+                summaries: dict[str, dict] = {}
+                errors: list[str] = []
+
+                def reconcile(name: str, operation) -> None:
+                    try:
+                        summaries[name] = operation()
+                    except Exception as exc:
+                        logger.exception("%s reconciliation failed", name)
+                        errors.append(f"{name}: {exc}")
+
+                photo_thread = threading.Thread(
+                    target=reconcile,
+                    args=("photos", container.reconciler.reconcile_all_roots),
+                    name="sfs-photo-reconcile",
+                )
+                doc_thread = threading.Thread(
+                    target=reconcile,
+                    args=("docs", container.doc_pipeline.reconcile_all_roots),
+                    name="sfs-doc-reconcile",
+                )
+                photo_thread.start()
+                doc_thread.start()
+                photo_thread.join()
+                doc_thread.join()
+                if errors:
+                    raise RuntimeError("; ".join(errors))
+                self.signals.finished.emit(summaries)
             except Exception as exc:
                 logger.exception("Background folder reconciliation failed")
                 self.signals.failed.emit(str(exc))
@@ -326,6 +350,7 @@ def make_qt_reconcile_worker(container: SfsContainer):
 def make_qt_preview_thread():
     """Create a persistent QThread that renders PDF pages (multi-page streaming) and high-res images off-thread."""
     import threading
+
     from PySide6.QtCore import QThread, Signal
 
     class _PreviewThread(QThread):
@@ -359,7 +384,7 @@ def make_qt_preview_thread():
         def stop(self) -> None:
             self._stop = True
             self._event.set()
-            self.wait(2000)
+            self.wait()
 
         def run(self) -> None:
             import pypdfium2 as pdfium
@@ -413,3 +438,17 @@ def make_qt_preview_thread():
                         self.preview_failed.emit(seq_id, str(exc))
 
     return _PreviewThread()
+
+
+def shutdown_indexing_workers(container: SfsContainer) -> None:
+    """Cancel indexing for every watched root and wait before its database is closed."""
+    from PySide6.QtCore import QThreadPool
+
+    for root in container.root_repo.list_roots():
+        container.pipeline.cancel_root(root.id)
+    for root in container.doc_root_repo.list_roots():
+        container.doc_pipeline.cancel_root(root.id)
+
+    pool = QThreadPool.globalInstance()
+    pool.clear()
+    pool.waitForDone()

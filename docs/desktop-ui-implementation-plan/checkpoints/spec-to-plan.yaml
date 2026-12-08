@@ -1,0 +1,170 @@
+# Traceability checkpoint derived from the desktop UI audit and user request.
+metadata:
+  generated: "2026-12-08"
+  source_spec: "docs/desktop-ui-audit.md + user phase-approval request"
+  target_plan: "docs/desktop-ui-implementation-plan/plan.md"
+
+summary:
+  total_requirements: 14
+  covered_requirements: 14
+  missing_requirements: 0
+  coverage_percentage: 100.0
+
+requirements:
+  - req_id: "REQ-001"
+    req_description: "Folder status reflects real indexing state."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1"
+      phase_name: "Folder Watch trust and safe actions"
+      items:
+        - item_id: "1.1"
+          description: "Derive row and summary status from real pipeline state."
+    notes: "Replace current assertions that accept misleading status."
+  - req_id: "REQ-002"
+    req_description: "Folder controls are useful and selection state stays synchronized."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1"
+      phase_name: "Folder Watch trust and safe actions"
+      items:
+        - item_id: "1.2"
+          description: "Remove inert controls and synchronize checkbox/list selection."
+    notes: ""
+  - req_id: "REQ-003"
+    req_description: "Folder removal is confirmed and never deletes source files."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1"
+      phase_name: "Folder Watch trust and safe actions"
+      items:
+        - item_id: "1.3"
+          description: "Confirm root/index removal and test cancel/confirm behavior."
+    notes: ""
+  - req_id: "REQ-004"
+    req_description: "Folder refresh avoids broad UI-thread metadata scans."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-3"
+      phase_name: "Large-library and large-document responsiveness"
+      items:
+        - item_id: "3.1"
+          description: "Use root-scoped repository summary queries."
+    notes: ""
+  - req_id: "REQ-005"
+    req_description: "Search failures cannot leave stale results appearing current."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-2"
+      phase_name: "Find feedback and keyboard access"
+      items:
+        - item_id: "2.1"
+          description: "Show clear searching/success/empty/error result states."
+    notes: ""
+  - req_id: "REQ-006"
+    req_description: "Find results and modes are keyboard and assistive-technology operable."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-2"
+      phase_name: "Find feedback and keyboard access"
+      items:
+        - item_id: "2.2"
+          description: "Add keyboard selection/activation and selected semantics."
+    notes: ""
+  - req_id: "REQ-007"
+    req_description: "Preview and thumbnail work is nonblocking and memory-bounded."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-3"
+      phase_name: "Large-library and large-document responsiveness"
+      items:
+        - item_id: "3.2"
+          description: "Lazy-render preview pages and bound text/image caches."
+    notes: ""
+  - req_id: "REQ-008"
+    req_description: "PDF indexing limits remain bounded, aligned, and disclosed."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-3"
+      phase_name: "Large-library and large-document responsiveness"
+      items:
+        - item_id: "3.3"
+          description: "Align preview to indexed coverage and communicate limits."
+    notes: "Keep defaults at 60 pages and 80 chunks per file."
+  - req_id: "REQ-009"
+    req_description: "Home history and unavailable features are represented truthfully."
+    priority: "P2"
+    plan_mapping:
+      phase: "Phase-4"
+      phase_name: "Home, responsive layout, and visual consistency"
+      items:
+        - item_id: "4.1"
+          description: "Remove fabricated recent searches and de-emphasize unavailable features."
+    notes: ""
+  - req_id: "REQ-010"
+    req_description: "Users can add a folder without drag-and-drop."
+    priority: "P2"
+    plan_mapping:
+      phase: "Phase-4"
+      phase_name: "Home, responsive layout, and visual consistency"
+      items:
+        - item_id: "4.2"
+          description: "Add an accessible Choose Folder action."
+    notes: ""
+  - req_id: "REQ-011"
+    req_description: "Find grid adapts to the viewport and preserves complete filenames."
+    priority: "P2"
+    plan_mapping:
+      phase: "Phase-4"
+      phase_name: "Home, responsive layout, and visual consistency"
+      items:
+        - item_id: "4.3"
+          description: "Use responsive columns and expose full filenames."
+    notes: ""
+  - req_id: "REQ-012"
+    req_description: "Touched UI uses consistent design tokens and accessible icons."
+    priority: "P2"
+    plan_mapping:
+      phase: "Phase-4"
+      phase_name: "Home, responsive layout, and visual consistency"
+      items:
+        - item_id: "4.4"
+          description: "Use shared typography/color/icon tokens."
+    notes: ""
+  - req_id: "REQ-013"
+    req_description: "Each phase has a user-visible manual acceptance gate."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-1 through Phase-5"
+      phase_name: "Phase Completion Protocol"
+      items:
+        - item_id: "1.4"
+          description: "Pause for user approval after the Phase 1 manual checklist."
+        - item_id: "2.3"
+          description: "Pause for user approval after the Phase 2 manual checklist."
+        - item_id: "3.4"
+          description: "Pause for user approval after the Phase 3 manual checklist."
+        - item_id: "4.5"
+          description: "Pause for user approval after the Phase 4 manual checklist."
+        - item_id: "5.1"
+          description: "Obtain final user approval before merge."
+    notes: ""
+  - req_id: "REQ-014"
+    req_description: "Full suite and final Windows journey pass before merge."
+    priority: "P1"
+    plan_mapping:
+      phase: "Phase-5"
+      phase_name: "Integrated verification and final user sign-off"
+      items:
+        - item_id: "5.1"
+          description: "Run full pytest and obtain final visual approval."
+    notes: ""
+
+missing_requirements: []
+orphan_plan_items: []
+
+validation:
+  passed: true
+  errors: []
+  warnings:
+    - "Manual phase completion requires user review on a native Windows display."

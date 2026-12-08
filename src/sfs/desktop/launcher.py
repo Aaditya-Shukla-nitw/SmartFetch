@@ -80,6 +80,11 @@ QLabel#ReadyPill[state="searching"] {
     border: 1px solid rgba(110, 95, 240, 150);
     color: #4D3DD8;
 }
+QLabel#ReadyPill[state="error"] {
+    background-color: rgba(254, 226, 226, 225);
+    border: 1px solid rgba(220, 38, 38, 150);
+    color: #991B1B;
+}
 QLabel#HotkeyPill {
     background-color: rgba(235, 232, 250, 200);
     border: 1px solid rgba(215, 210, 242, 210);
@@ -265,7 +270,7 @@ class QuickLauncherWindow(AcrylicWindow):
         # Persistent worker threads (never GC'd, reuse SQLite conn, zero UI freeze)
         self._search_thread = make_qt_search_thread(container)
         self._search_thread.finished_search.connect(self._on_search_finished)
-        self._search_thread.failed_search.connect(lambda err: self._meta_lbl.setText(f"Error: {err}"))
+        self._search_thread.failed_search.connect(self._on_search_failed)
         self._search_thread.start()
 
         self._thumb_thread = make_qt_thumb_thread()
@@ -279,6 +284,7 @@ class QuickLauncherWindow(AcrylicWindow):
         self._debounce.stop()
         self._search_thread.stop()
         self._thumb_thread.stop()
+        self._preview.shutdown()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -441,11 +447,23 @@ class QuickLauncherWindow(AcrylicWindow):
         self._engine_ready = ready
         self._update_ready_pill("ready" if ready else "loading")
 
+    def set_engine_error(self, message: str) -> None:
+        self._engine_ready = False
+        self._ready_pill.setToolTip(message)
+        self._meta_lbl.setText(message)
+        self._update_ready_pill("error")
+
+    def show_background_error(self, message: str) -> None:
+        self._ready_pill.setToolTip(message)
+        self._meta_lbl.setText(message)
+
     def _update_ready_pill(self, state: str) -> None:
         if state == "loading":
             self._ready_pill.setText("● Loading Engine...")
         elif state == "searching":
             self._ready_pill.setText("● Searching...")
+        elif state == "error":
+            self._ready_pill.setText("● Error")
         else:
             self._ready_pill.setText("● Ready")
         self._ready_pill.setProperty("state", state)
@@ -609,6 +627,12 @@ class QuickLauncherWindow(AcrylicWindow):
         total = len(bundle.doc_results) + len(bundle.image_results)
         self._meta_lbl.setText(f"{total} matches in {bundle.elapsed_ms:.0f} ms")
         self._update_ready_pill("ready")
+
+    def _on_search_failed(self, seq_id: int, error: str) -> None:
+        if seq_id != self._seq_id:
+            return
+        self.show_background_error(f"Search failed: {error}")
+        self._update_ready_pill("error")
 
     def _position_preview_beside(self) -> None:
         screen = QGuiApplication.primaryScreen()

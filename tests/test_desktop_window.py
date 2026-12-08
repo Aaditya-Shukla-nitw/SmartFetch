@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QMimeData, QUrl
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton
 
 from sfs.config import Settings
 from sfs.container import SfsContainer
@@ -78,6 +81,7 @@ def test_folder_drop_zone_defers_signal_so_windows_explorer_never_freezes(qapp, 
     """Regression test: dropEvent must return BEFORE folders_dropped fires so OLE DoDragDrop never deadlocks Explorer."""
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QDropEvent
+
     from sfs.desktop.drag_drop import FolderDropZone
 
     folder = tmp_path / "DroppedDownloads"
@@ -105,6 +109,181 @@ def test_folder_drop_zone_defers_signal_so_windows_explorer_never_freezes(qapp, 
     # On next event loop tick, slot fires cleanly with the dropped folder
     qapp.processEvents()
     assert received == [[str(folder.resolve())]]
+
+
+def test_folder_watch_redesign_has_table_summary_and_selection_footer(qapp, window_container, tmp_path: Path) -> None:
+    win = SmartVaultWindow(window_container)
+    try:
+        win.navigate_to("folders")
+        fv = win.folders_view
+
+        assert fv._watched_title.text().startswith("Watched Folders")
+        assert fv._btn_add.text() == "+  Add Folder"
+        assert not fv._rail_wrap.isHidden()
+        assert fv._summary_photos._value_label.text() == "0"
+        assert fv._summary_docs._value_label.text() == "0"
+        assert fv._selection_lbl.text() == "0 selected"
+        assert not fv._btn_remove.isEnabled()
+        assert fv._drop_zone.acceptDrops()
+        assert fv._drop_zone._hint.isHidden()
+
+        root = tmp_path / "Watched Photos"
+        root.mkdir()
+        photo_root = window_container.root_repo.add_root(str(root))
+        fv.refresh_lists()
+        item = next(
+            fv._folder_list.item(i)
+            for i in range(fv._folder_list.count())
+            if fv._folder_list.item(i).text() == root.name
+        )
+        row = fv._folder_list.itemWidget(item)
+        assert row is not None
+        assert row.property("class") == "folderRow"
+        assert row.property("selected") is False
+        assert item.icon().isNull()
+        assert fv._format_updated(None) == "No indexed files yet"
+        status = next(
+            label for label in row.findChildren(QLabel)
+            if label.property("class") == "folderStatus"
+        )
+        updated = row.findChild(QLabel, "FolderUpdated")
+        assert status.text() == "Up to date"
+        assert updated is not None and updated.text() == "No indexed files yet"
+        checkbox = row.findChild(QCheckBox)
+        assert checkbox is not None
+        checkbox.setChecked(True)
+        assert item.isSelected()
+        fv._update_selection_footer()
+        assert fv._selection_lbl.text() == "1 selected"
+        assert fv._btn_remove.isEnabled()
+        fv._remove_selected_folder()
+        assert fv._folder_list.count() == 0
+        assert window_container.root_repo.list_roots() == []
+    finally:
+        win.close()
+
+
+def test_home_action_cards_are_keyboard_accessible_buttons(qapp, window_container) -> None:
+    win = SmartVaultWindow(window_container)
+    try:
+        cards = [
+            widget
+            for widget in win.home_view.findChildren(QPushButton)
+            if widget.property("class") == "actionCard"
+        ]
+
+        assert len(cards) == 4
+        assert {card.accessibleName() for card in cards} == {
+            "Find Files",
+            "Smart Sort",
+            "Documents",
+            "Collections",
+        }
+        assert all(card.accessibleDescription() for card in cards)
+        assert all(card.focusPolicy() == Qt.FocusPolicy.StrongFocus for card in cards)
+    finally:
+        win.close()
+
+
+def test_window_shutdown_waits_for_active_indexing_workers(qapp, window_container) -> None:
+    from PySide6.QtCore import QRunnable, QThreadPool
+
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    class _BlockingWorker(QRunnable):
+        def run(self) -> None:
+            started.set()
+            release.wait()
+            finished.set()
+
+    win = SmartVaultWindow(window_container)
+    pool = QThreadPool.globalInstance()
+    releaser = threading.Thread(
+        target=lambda: (time.sleep(0.05), release.set()),
+        name="test-release-index-worker",
+    )
+    try:
+        pool.start(_BlockingWorker())
+        assert started.wait(2.0)
+        releaser.start()
+        win.close()
+        assert finished.is_set()
+        assert pool.activeThreadCount() == 0
+    finally:
+        release.set()
+        if releaser.is_alive():
+            releaser.join()
+        win.close()
+
+
+def test_folder_watch_reads_photo_metadata_once_per_root(
+    qapp, window_container, tmp_path: Path, monkeypatch
+) -> None:
+    root = tmp_path / "Photo Root"
+    root.mkdir()
+    photo_root = window_container.root_repo.add_root(str(root))
+    win = SmartVaultWindow(window_container)
+    calls = 0
+    original = window_container.file_repo.list_files_under_prefix
+
+    def _counted_query(path: str):
+        nonlocal calls
+        calls += 1
+        return original(path)
+
+    monkeypatch.setattr(window_container.file_repo, "list_files_under_prefix", _counted_query)
+    try:
+        win.folders_view._make_folder_item(str(root), photo_root.id, None)
+        assert calls == 1
+    finally:
+        win.close()
+
+
+def test_watched_folder_pane_accepts_folder_drop_with_hover_cue_and_deferred_signal(
+    qapp, window_container, tmp_path: Path
+) -> None:
+    folder = tmp_path / "Drag Target"
+    folder.mkdir()
+    win = SmartVaultWindow(window_container)
+    try:
+        pane = win.folders_view._folder_list
+        received: list[list[str]] = []
+        pane.folders_dropped.connect(received.append)
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(folder))])
+
+        enter = QDragEnterEvent(
+            QPoint(10, 10),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(pane.viewport(), enter)
+        assert pane.acceptDrops()
+        assert enter.isAccepted()
+        assert pane.property("dragActive") is True
+        assert not pane._drop_cue.isHidden()
+
+        drop = QDropEvent(
+            QPointF(10, 10),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(pane.viewport(), drop)
+        assert drop.isAccepted()
+        assert pane.property("dragActive") is False
+        assert pane._drop_cue.isHidden()
+        assert received == []
+
+        qapp.processEvents()
+        assert received == [[str(folder.resolve())]]
+    finally:
+        win.close()
 
 
 def test_smartvault_window_navigation_history_and_counts(qapp, test_container) -> None:
@@ -159,7 +338,11 @@ def test_folders_view_remove_photo_and_doc_roots_refreshes_immediately(
         assert sample_images_dir["root"].name in names
         assert "sample_docs" in names
         for i in range(fv._folder_list.count()):
-            assert not fv._folder_list.item(i).icon().isNull()
+            row = fv._folder_list.itemWidget(fv._folder_list.item(i))
+            assert row is not None
+            icon = row.findChild(QLabel, "FolderTypeIcon")
+            assert icon is not None
+            assert icon.pixmap() is not None and not icon.pixmap().isNull()
         assert "3 photos" in fv._photo_count_lbl.text()
         assert "1 doc" in fv._doc_count_lbl.text()
         assert "1 chunks" in fv._doc_count_lbl.text()
@@ -332,6 +515,7 @@ def test_sigint_handler_closes_window_and_triggers_quit(qapp, window_container) 
     import signal
     import sys
     import time
+
     from sfs.desktop.app import install_sigint_quit
 
     prev_handler = signal.getsignal(signal.SIGINT)
@@ -367,6 +551,63 @@ def test_sigint_handler_closes_window_and_triggers_quit(qapp, window_container) 
         timer.stop()
         signal.signal(signal.SIGINT, prev_handler)
         win.close()
+
+
+def test_sigint_watchdog_does_not_force_exit_during_window_cleanup(qapp, monkeypatch) -> None:
+    """Regression test: the watchdog must not interrupt orderly worker cleanup."""
+    import signal
+
+    from sfs.desktop.app import install_sigint_quit
+
+    exited: list[int] = []
+    cleanup_started = threading.Event()
+    prev_handler = signal.getsignal(signal.SIGINT)
+
+    class SlowWindow:
+        def close(self) -> None:
+            cleanup_started.set()
+            time.sleep(0.12)
+
+    monkeypatch.setattr("sfs.desktop.app.os._exit", exited.append)
+    timer, _interrupted, handler = install_sigint_quit(
+        qapp,
+        SlowWindow(),  # type: ignore[arg-type]
+        interval_ms=5,
+        force_exit_delay_s=0.03,
+        enable_win32_console_handler=False,
+    )
+    try:
+        handler(signal.SIGINT, None)
+
+        deadline = time.monotonic() + 1.0
+        while timer.isActive() and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.005)
+        time.sleep(0.05)
+
+        assert cleanup_started.is_set()
+        assert exited == []
+    finally:
+        timer.stop()
+        signal.signal(signal.SIGINT, prev_handler)
+
+
+def test_pipeline_stop_worker_keeps_reference_until_thread_exits(window_container, tmp_path: Path) -> None:
+    """Regression test: a timed-out worker join must not lose the running thread reference."""
+    release_indexing = threading.Event()
+    window_container.pipeline.index_file = lambda *_args, **_kwargs: release_indexing.wait(2.0)  # type: ignore[method-assign]
+    window_container.pipeline.start_worker()
+    window_container.pipeline.enqueue_path(tmp_path / "queued.jpg")
+    worker_thread = window_container.pipeline._worker_thread
+
+    try:
+        with pytest.raises(TimeoutError, match="indexing worker did not stop"):
+            window_container.pipeline.stop_worker(timeout=0.01)
+        assert window_container.pipeline._worker_thread is worker_thread
+        assert worker_thread is not None and worker_thread.is_alive()
+    finally:
+        release_indexing.set()
+        window_container.pipeline.stop_worker()
 
 
 def test_real_concurrent_photo_and_doc_indexing_writes_sqlite_cleanly(
@@ -708,6 +949,7 @@ def test_unified_single_sink_indexes_multiple_folders_simultaneously_for_photos_
 ) -> None:
     """Dropping multiple mixed folders onto the single sink indexes photos & docs across all folders concurrently."""
     import time
+
     from PIL import Image
 
     dir_a = tmp_path / "FolderA"
