@@ -6,11 +6,12 @@
     .\dev.ps1 test  # Full pre-merge pytest -v suite
     .\dev.ps1 lint  # Ruff syntax/import check on src and tests
     .\dev.ps1 run   # Launch SmartVault desktop app
-    .\dev.ps1 snap  # Capture UI snapshots into .tmp_snapshots/ (add --native for real DPI)
+    .\dev.ps1 snap  # Capture UI snapshots into .tmp_snapshots/ (add --native or --real)
+    .\dev.ps1 smoke # Sample 3 random real images + 2 real docs from local index & verify real queries
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("ui", "test", "lint", "run", "snap")]
+    [ValidateSet("ui", "test", "lint", "run", "snap", "smoke")]
     [string]$Task = "ui",
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -52,6 +53,10 @@ switch ($Task) {
     }
     "snap" {
         & $Python (Join-Path $PSScriptRoot "scripts\capture_ui_snapshots.py") @ExtraArgs
+        exit $LASTEXITCODE
+    }
+    "smoke" {
+        & $Python (Join-Path $PSScriptRoot "scripts\real_library_smoke.py") @ExtraArgs
         exit $LASTEXITCODE
     }
 }

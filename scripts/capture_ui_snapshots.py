@@ -107,8 +107,10 @@ def _make_pdf(path: Path) -> None:
     pages[0].save(path, "PDF", save_all=True, append_images=pages[1:])
 
 
-def seed_stress_workspace(base_dir: Path):
-    """Create a temporary SfsContainer populated with realistic stress data."""
+def seed_stress_workspace(base_dir: Path, *, use_real: bool = False, seed: int | None = None):
+    """Create a temporary SfsContainer populated with synthetic or sampled real files."""
+    import shutil
+
     from sfs.config import Settings
     from sfs.container import SfsContainer
 
@@ -130,37 +132,50 @@ def seed_stress_workspace(base_dir: Path):
     for d in (docs_dir, photos_dir, empty_dir):
         d.mkdir(parents=True, exist_ok=True)
 
-    pdf_path = docs_dir / "Q4_2026_Enterprise_Architecture_Compliance_Review_Draft_Final_Signed.pdf"
-    _make_pdf(pdf_path)
-    (docs_dir / "Annual_Budget_Reconciliation_Notes_Department_Finance_2026_Revised.txt").write_text(
-        "Quarterly Architecture Compliance Review 2026 budget reconciliation notes and local audit checklist.",
-        encoding="utf-8",
-    )
+    pdf_path: Path | None = None
+    if use_real:
+        from scripts.real_library_smoke import sample_real_files
 
-    _make_photo(
-        photos_dir / "IMG_20260718_Sunset_Beach_Panorama_Wide_Shot_Edited_v2.png",
-        (234, 120, 56),
-        (37, 99, 235),
-        "Sunset Panorama",
-    )
-    _make_photo(
-        photos_dir / "IMG_20260719_Mountain_Trail_Morning_Light_HighRes.png",
-        (34, 139, 92),
-        (245, 158, 11),
-        "Mountain Trail",
-    )
-    _make_photo(
-        photos_dir / "IMG_20260720_City_Skyline_Blue_Hour_Architecture.png",
-        (30, 58, 138),
-        (96, 165, 250),
-        "City Skyline",
-    )
-    _make_photo(
-        photos_dir / "IMG_20260721_Conference_Whiteboard_Architecture_Diagram.png",
-        (71, 85, 105),
-        (22, 163, 74),
-        "Architecture Diagram",
-    )
+        sample = sample_real_files(n_images=3, n_docs=2, seed=seed)
+        for src in sample.images:
+            shutil.copy2(src, photos_dir / src.name)
+        for src in sample.docs:
+            dst = docs_dir / src.name
+            shutil.copy2(src, dst)
+            if pdf_path is None:
+                pdf_path = dst
+
+    if not use_real or pdf_path is None:
+        pdf_path = docs_dir / "Q4_2026_Enterprise_Architecture_Compliance_Review_Draft_Final_Signed.pdf"
+        _make_pdf(pdf_path)
+        (docs_dir / "Annual_Budget_Reconciliation_Notes_Department_Finance_2026_Revised.txt").write_text(
+            "Quarterly Architecture Compliance Review 2026 budget reconciliation notes and local audit checklist.",
+            encoding="utf-8",
+        )
+        _make_photo(
+            photos_dir / "IMG_20260718_Sunset_Beach_Panorama_Wide_Shot_Edited_v2.png",
+            (234, 120, 56),
+            (37, 99, 235),
+            "Sunset Panorama",
+        )
+        _make_photo(
+            photos_dir / "IMG_20260719_Mountain_Trail_Morning_Light_HighRes.png",
+            (34, 139, 92),
+            (245, 158, 11),
+            "Mountain Trail",
+        )
+        _make_photo(
+            photos_dir / "IMG_20260720_City_Skyline_Blue_Hour_Architecture.png",
+            (30, 58, 138),
+            (96, 165, 250),
+            "City Skyline",
+        )
+        _make_photo(
+            photos_dir / "IMG_20260721_Conference_Whiteboard_Architecture_Diagram.png",
+            (71, 85, 105),
+            (22, 163, 74),
+            "Architecture Diagram",
+        )
 
     container.root_repo.add_root(str(photos_dir))
     container.root_repo.add_root(str(empty_dir))
@@ -188,7 +203,9 @@ def _wait_until(app, predicate, timeout: float = 5.0) -> None:
         time.sleep(0.015)
 
 
-def capture_snapshots(out_dir: Path, *, native: bool = False) -> list[Path]:
+def capture_snapshots(
+    out_dir: Path, *, native: bool = False, use_real: bool = False, seed: int | None = None
+) -> list[Path]:
     """Launch SmartVaultWindow, populate stress states, and grab PNG snapshots."""
     if not native:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -211,7 +228,7 @@ def capture_snapshots(out_dir: Path, *, native: bool = False) -> list[Path]:
     saved: list[Path] = []
 
     with tempfile.TemporaryDirectory(prefix="smartvault_snap_") as tmp:
-        container, _pdf_path = seed_stress_workspace(Path(tmp))
+        container, _pdf_path = seed_stress_workspace(Path(tmp), use_real=use_real, seed=seed)
         win = None
         try:
             win = SmartVaultWindow(container)
@@ -316,10 +333,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Render with the native Windows platform plugin (real fonts & DPI) instead of offscreen",
     )
+    parser.add_argument(
+        "--real",
+        action="store_true",
+        help="Sample 3 random real indexed images + 2 random real indexed docs into an isolated temp workspace",
+    )
+    parser.add_argument("--seed", type=int, default=None, help="Optional RNG seed for --real sampling")
     args = parser.parse_args(argv)
-    files = capture_snapshots(args.out, native=args.native)
+    files = capture_snapshots(args.out, native=args.native, use_real=args.real, seed=args.seed)
     mode = "native" if args.native else "offscreen"
-    print(f"Captured {len(files)} UI snapshots ({mode}) -> {args.out}")
+    src_label = "real-sample" if args.real else "synthetic"
+    print(f"Captured {len(files)} UI snapshots ({mode}, {src_label}) -> {args.out}")
     for f in files:
         print(f"  {f.name}")
     return 0
