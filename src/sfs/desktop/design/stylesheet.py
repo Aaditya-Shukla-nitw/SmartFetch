@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sfs.desktop.design.tokens import COLORS, DIMS, RADIUS, SPACE, TYPOGRAPHY
+from sfs.desktop.design.tokens import COLORS, RADIUS, TYPOGRAPHY
 
 
 def build_stylesheet() -> str:
@@ -10,7 +10,6 @@ def build_stylesheet() -> str:
     c = COLORS
     t = TYPOGRAPHY
     r = RADIUS
-    d = DIMS
 
     return f"""
 QMainWindow, QWidget#MainCentral, QDialog#ConfirmDialog {{
@@ -33,8 +32,12 @@ QToolTip {{
 
 /* --- Modern Thin Scrollbars --- */
 QScrollArea {{
-    background: transparent;
+    background-color: transparent;
     border: none;
+}}
+QScrollArea > QWidget > QWidget,
+QWidget#ResultsScrollInner {{
+    background-color: transparent;
 }}
 QScrollBar:vertical {{
     background: transparent;
@@ -317,8 +320,9 @@ QPushButton.actionCard:focus {{
     border: 2px solid {c.focus_ring};
 }}
 QFrame.emptyState {{
-    background-color: {c.surface};
+    background-color: {c.surface_subtle};
     border: 1px solid {c.border};
+    border-radius: {r.card}px;
 }}
 
 /* --- Standard Buttons (36-40px height, clear hover/pressed/focus/disabled) --- */

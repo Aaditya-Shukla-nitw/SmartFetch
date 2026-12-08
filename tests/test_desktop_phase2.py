@@ -392,3 +392,46 @@ def test_find_and_preview_checkable_semantics_and_accessible_icon_controls(
     finally:
         fv.shutdown()
         fv.close()
+
+
+def test_find_empty_states_and_responsive_image_grid_never_overflow(
+    qapp, indexed_container
+) -> None:
+    """Empty Find tabs use balanced EmptyState cards; Image Grid fits cleanly inside its pane."""
+    from sfs.desktop.design import EmptyState
+    from sfs.desktop.views.find_view import FindView, _ImageResultCard
+
+    fv = FindView(indexed_container)
+    fv.resize(880, 560)
+    fv.show()
+    try:
+        qapp.processEvents()
+        # 1. Idle Find state renders EmptyState cards with symmetric scroll margins
+        doc_empties = fv._docs_inner.findChildren(EmptyState)
+        img_empties = fv._images_inner.findChildren(EmptyState)
+        assert len(doc_empties) == 1
+        assert len(img_empties) == 1
+        dm = fv._docs_list_lay.contentsMargins()
+        im = fv._images_container_lay.contentsMargins()
+        assert dm.left() == dm.right() and dm.left() >= 6
+        assert im.left() == im.right() and im.left() >= 6
+
+        # 2. Image Grid fits inside _images_scroll viewport without horizontal overflow
+        fv.set_mode("images", trigger_search=False)
+        fv.set_layout_mode("grid")
+        fv.set_query_and_search("sunset", mode="images")
+        deadline = time.monotonic() + 10.0
+        while fv._last_bundle is None and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        qapp.processEvents()
+
+        cards = fv._images_inner.findChildren(_ImageResultCard)
+        assert len(cards) >= 1
+        vp_w = fv._images_scroll.viewport().width()
+        for card in cards:
+            right_edge = card.mapTo(fv._images_scroll.viewport(), card.rect().bottomRight()).x()
+            assert right_edge <= vp_w + 2, f"Card overflows image pane: {right_edge} > {vp_w}"
+    finally:
+        fv.shutdown()
+        fv.close()

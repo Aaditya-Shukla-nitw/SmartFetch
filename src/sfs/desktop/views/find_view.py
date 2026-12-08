@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from sfs.container import SfsContainer
 from sfs.core.types import SearchResult
-from sfs.desktop.design import fluent_icon
+from sfs.desktop.design import EmptyState, fluent_icon
 from sfs.desktop.drag_drop import start_file_drag
 from sfs.desktop.preview_pane import PreviewPane
 from sfs.desktop.preview_popup import (
@@ -332,34 +332,43 @@ class _ImageResultCard(_DraggableFileFrame):
     def __init__(self, item: SearchResult, on_copied, parent: QWidget | None = None) -> None:
         super().__init__(item.path, item, parent)
         self.setProperty("class", "imageCard")
-        self.setFixedWidth(214)
+        self.setMinimumWidth(168)
+        self.setMaximumWidth(280)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         pct_a11y = int(max(0.0, min(1.0, item.similarity)) * 100)
         self.setAccessibleName(f"Image card: {item.filename}, visual match {pct_a11y} percent")
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(6)
 
         self.thumb_lbl = QLabel("Loading...")
         self.thumb_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.thumb_lbl.setFixedSize(196, 132)
+        self.thumb_lbl.setMinimumSize(148, 120)
+        self.thumb_lbl.setFixedHeight(132)
+        self.thumb_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.thumb_lbl.setStyleSheet(
-            "background-color: #F3F5F8; border: 1px solid #E5E7EB; border-radius: 7px; color: #6B7280; font-size: 11px;"
+            "background-color: #F3F5F8; border: 1px solid #E5E7EB; border-radius: 8px; color: #6B7280; font-size: 11px;"
         )
         lay.addWidget(self.thumb_lbl)
 
-        name_txt = item.filename if len(item.filename) <= 26 else item.filename[:23] + "..."
-        title = QLabel(name_txt)
+        title = QLabel(_elide_middle(item.filename, 24))
         title.setProperty("class", "resultTitle")
+        title.setToolTip(item.filename)
+        title.setMinimumWidth(0)
         lay.addWidget(title)
 
         pct = int(max(0.0, min(1.0, item.similarity)) * 100)
-        meta = QLabel(f"{_short_parent(item.path)} • {pct}%")
+        meta_txt = f"{_short_parent(item.path)} • {pct}%"
+        meta = QLabel(_elide_middle(meta_txt, 28))
         meta.setProperty("class", "resultMeta")
+        meta.setToolTip(meta_txt)
+        meta.setMinimumWidth(0)
         lay.addWidget(meta)
 
         btns = QHBoxLayout()
-        btns.setSpacing(4)
+        btns.setContentsMargins(0, 2, 0, 0)
+        btns.setSpacing(6)
         btn_open = QPushButton("Open")
         btn_open.setProperty("class", "rowActionBtn")
         btn_open.clicked.connect(lambda: open_file_default(item.path))
@@ -378,8 +387,11 @@ class _ImageResultCard(_DraggableFileFrame):
         lay.addLayout(btns)
 
     def set_thumbnail(self, pix: QPixmap) -> None:
+        target = self.thumb_lbl.size()
+        if target.width() < 40 or target.height() < 40:
+            target = self.thumb_lbl.minimumSize()
         scaled = pix.scaled(
-            self.thumb_lbl.size(),
+            target,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
@@ -542,11 +554,14 @@ class FindView(QWidget):
 
         self._docs_scroll = QScrollArea()
         self._docs_scroll.setWidgetResizable(True)
+        self._docs_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._docs_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._docs_scroll.viewport().setAutoFillBackground(False)
         self._docs_inner = QWidget()
+        self._docs_inner.setObjectName("ResultsScrollInner")
         self._docs_list_lay = QVBoxLayout(self._docs_inner)
-        self._docs_list_lay.setContentsMargins(0, 0, 4, 0)
-        self._docs_list_lay.setSpacing(8)
+        self._docs_list_lay.setContentsMargins(6, 6, 6, 6)
+        self._docs_list_lay.setSpacing(10)
         self._docs_list_lay.addStretch(1)
         self._docs_scroll.setWidget(self._docs_inner)
         d_lay.addWidget(self._docs_scroll, 1)
@@ -569,13 +584,18 @@ class FindView(QWidget):
 
         self._images_scroll = QScrollArea()
         self._images_scroll.setWidgetResizable(True)
+        self._images_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._images_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._images_scroll.viewport().setAutoFillBackground(False)
         self._images_inner = QWidget()
+        self._images_inner.setObjectName("ResultsScrollInner")
         self._images_container_lay = QVBoxLayout(self._images_inner)
-        self._images_container_lay.setContentsMargins(0, 0, 4, 0)
-        self._images_container_lay.setSpacing(8)
+        self._images_container_lay.setContentsMargins(6, 6, 6, 6)
+        self._images_container_lay.setSpacing(10)
         self._images_container_lay.addStretch(1)
         self._images_scroll.setWidget(self._images_inner)
         i_lay.addWidget(self._images_scroll, 1)
+        self._last_grid_cols: int = 0
 
         self._results_layout.addWidget(self._docs_panel, 1)
         self._results_layout.addWidget(self._images_panel, 1)
@@ -793,6 +813,27 @@ class FindView(QWidget):
         elif self._images_inner.isAncestorOf(nxt):
             self._images_scroll.ensureWidgetVisible(nxt)
 
+    def _compute_image_grid_cols(self) -> int:
+        avail_w = self._images_scroll.viewport().width()
+        if avail_w <= 60:
+            avail_w = 560 if self._mode == "images" else 360
+        inner_w = max(180, avail_w - 24)
+        min_card_w = 196
+        spacing = 12
+        return max(1, min(4, (inner_w + spacing) // (min_card_w + spacing)))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if (
+            self._layout_mode == "grid"
+            and self._last_bundle is not None
+            and self._last_bundle.image_results
+            and self._images_panel.isVisible()
+        ):
+            cols = self._compute_image_grid_cols()
+            if cols != self._last_grid_cols:
+                self._render_bundle(self._last_bundle)
+
     def _render_empty_states(self) -> None:
         self._selectable_frames.clear()
         self._thumb_targets.clear()
@@ -801,15 +842,19 @@ class FindView(QWidget):
         self._docs_col_count.setText("0 matches")
         self._images_col_count.setText("0 matches")
 
-        d_empty = QLabel("Search PDFs, Word docs, notes, and OCR scans by meaning or exact ID.")
-        d_empty.setObjectName("MutedNote")
-        d_empty.setWordWrap(True)
+        d_empty = EmptyState(
+            "document",
+            "Search your documents",
+            "Find PDFs, Word docs, notes, and OCR scans by meaning or exact ID.",
+        )
         self._docs_list_lay.addWidget(d_empty)
         self._docs_list_lay.addStretch(1)
 
-        i_empty = QLabel("Search photos visually (e.g. 'sunset beach', 'person in suit', 'whiteboard').")
-        i_empty.setObjectName("MutedNote")
-        i_empty.setWordWrap(True)
+        i_empty = EmptyState(
+            "image",
+            "Search your photos",
+            'Describe what is in a photo, such as "sunset beach", "person in suit", or "whiteboard".',
+        )
         self._images_container_lay.addWidget(i_empty)
         self._images_container_lay.addStretch(1)
 
@@ -843,9 +888,11 @@ class FindView(QWidget):
 
         # --- Render Documents & OCR ---
         if d_count == 0:
-            lbl = QLabel(f'No matching documents found for "{bundle.query}".')
-            lbl.setObjectName("MutedNote")
-            lbl.setWordWrap(True)
+            lbl = EmptyState(
+                "document",
+                "No matching documents",
+                f'No indexed documents matched "{bundle.query}". Try different keywords or check Folder Watch.',
+            )
             self._docs_list_lay.addWidget(lbl)
         else:
             for item in bundle.doc_results:
@@ -858,19 +905,26 @@ class FindView(QWidget):
 
         # --- Render Visual Images (List or Grid) ---
         if i_count == 0:
-            lbl = QLabel(f'No matching images found for "{bundle.query}".')
-            lbl.setObjectName("MutedNote")
-            lbl.setWordWrap(True)
+            lbl = EmptyState(
+                "image",
+                "No matching images",
+                f'No indexed photos matched "{bundle.query}". Try a broader visual description.',
+            )
             self._images_container_lay.addWidget(lbl)
             self._images_container_lay.addStretch(1)
         else:
             paths_to_load: list[str] = []
             if self._layout_mode == "grid":
                 grid_host = QWidget()
-                cols = 3 if self._mode == "images" else 2
+                grid_host.setObjectName("ResultsScrollInner")
+                cols = self._compute_image_grid_cols()
+                self._last_grid_cols = cols
                 grid = QGridLayout(grid_host)
-                grid.setContentsMargins(0, 0, 0, 0)
-                grid.setSpacing(10)
+                grid.setContentsMargins(2, 2, 2, 2)
+                grid.setHorizontalSpacing(12)
+                grid.setVerticalSpacing(12)
+                for c in range(cols):
+                    grid.setColumnStretch(c, 1)
                 for idx, item in enumerate(bundle.image_results):
                     card = _ImageResultCard(item, self._on_file_copied)
                     card.selected.connect(self._on_item_selected)
