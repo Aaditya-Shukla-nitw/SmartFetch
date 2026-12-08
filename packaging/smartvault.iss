@@ -3,16 +3,19 @@
 ; Requires Inno Setup 6+ (https://jrsoftware.org/isinfo.php)
 
 #ifndef AppName
-  #define AppName "SmartVault"
+  #define AppName "Smart Fetch"
+#endif
+#ifndef AppExeName
+  #define AppExeName "SmartFetch"
 #endif
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
 #ifndef Publisher
-  #define Publisher "SmartVault"
+  #define Publisher "Smart Fetch"
 #endif
 #ifndef DistDir
-  #define DistDir "..\dist\" + AppName
+  #define DistDir "..\dist\" + AppExeName
 #endif
 
 [Setup]
@@ -21,6 +24,10 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#Publisher}
+VersionInfoVersion={#AppVersion}
+VersionInfoCompany={#Publisher}
+VersionInfoDescription={#AppName} Setup
+VersionInfoProductName={#AppName}
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -28,9 +35,9 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist\installers
-OutputBaseFilename={#AppName}-Setup-{#AppVersion}
+OutputBaseFilename={#AppExeName}-Setup-{#AppVersion}
 SetupIconFile=assets\app_icon.ico
-UninstallDisplayIcon={app}\{#AppName}.exe
+UninstallDisplayIcon={app}\{#AppExeName}.exe
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -49,11 +56,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#DistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppName}.exe"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppName}.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}.exe"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppName}.exe"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}.exe"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

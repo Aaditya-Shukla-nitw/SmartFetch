@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from sfs.__version__ import APP_MOTTO, APP_NAME
 from sfs.desktop.drag_drop import FolderDropZone
 from sfs.desktop.theme import COLOR_ACCENT, make_glyph_icon
 
@@ -91,9 +92,9 @@ class HomeView(QWidget):
         # Header
         hdr = QVBoxLayout()
         hdr.setSpacing(4)
-        title = QLabel("Welcome to SmartVault")
+        title = QLabel(f"Welcome to {APP_NAME}")
         title.setObjectName("PageTitle")
-        subtitle = QLabel("Find, retrieve and organize your files using semantics and OCR.")
+        subtitle = QLabel(APP_MOTTO)
         subtitle.setObjectName("PageSubtitle")
         hdr.addWidget(title)
         hdr.addWidget(subtitle)

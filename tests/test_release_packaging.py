@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from sfs.__version__ import APP_NAME, __version__
+from sfs.__version__ import APP_EXE_NAME, APP_NAME, __version__
 from sfs.desktop.about_dialog import AboutDialog
 from sfs.desktop.platform_win import (
     SingleInstanceGuard,
@@ -167,10 +167,12 @@ def test_msix_manifest_is_valid_xml_with_full_trust():
         identity_name="MyCompany.MyApp",
         publisher_cn="CN=12345678-ABCD",
         version=__version__,
-        app_name="MyRenamedApp",
+        app_name="My Renamed App",
+        exe_name="MyRenamedApp",
     )
     root = ET.fromstring(xml_text)
     assert "MyRenamedApp.exe" in xml_text
+    assert "<DisplayName>My Renamed App</DisplayName>" in xml_text
     assert 'Name="runFullTrust"' in xml_text
     assert f'Version="{mod.to_msix_version(__version__)}"' in xml_text
     assert root.tag.endswith("Package")
@@ -180,9 +182,11 @@ def test_pyinstaller_spec_bundles_schema_sql_and_all_sfs_data_files():
     repo_root = Path(__file__).resolve().parents[1]
     spec_text = (repo_root / "packaging" / "smartvault.spec").read_text(encoding="utf-8")
     assert "SRC_SFS.rglob" in spec_text
+    assert '"httpx"' in spec_text.split("excludes")[0]
+    assert '"httpx"' not in spec_text.split("excludes")[1]
     assert (repo_root / "src" / "sfs" / "storage" / "schema.sql").exists()
 
     # If a built bundle exists locally, verify schema.sql is actually inside _internal/sfs/storage/
-    dist_internal = repo_root / "dist" / APP_NAME / "_internal"
+    dist_internal = repo_root / "dist" / APP_EXE_NAME / "_internal"
     if dist_internal.exists():
         assert (dist_internal / "sfs" / "storage" / "schema.sql").exists()

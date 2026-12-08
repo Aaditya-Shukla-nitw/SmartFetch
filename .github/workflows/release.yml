@@ -42,9 +42,11 @@ jobs:
         shell: pwsh
         run: |
           $appName = uv run python -c "from sfs.__version__ import APP_NAME; print(APP_NAME)"
+          $appExe  = uv run python -c "from sfs.__version__ import APP_EXE_NAME; print(APP_EXE_NAME)"
           $appVer  = uv run python -c "from sfs.__version__ import __version__; print(__version__)"
           $pubName = uv run python -c "from sfs.__version__ import PUBLISHER_NAME; print(PUBLISHER_NAME)"
           "app_name=$appName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "app_exe=$appExe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "app_version=$appVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "publisher=$pubName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
@@ -53,6 +55,18 @@ jobs:
           uv run python scripts/generate_icons.py
           uv run pyinstaller --noconfirm --clean packaging/smartvault.spec
 
+      - name: Smoke-test frozen executable from a different working directory
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "dist/${{ steps.meta.outputs.app_exe }}/${{ steps.meta.outputs.app_exe }}.exe"
+          Push-Location $env:TEMP
+          try {
+            & $exe --self-test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
       - name: Build Website Installer (Inno Setup)
         shell: pwsh
         run: |
@@ -60,6 +74,7 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc `
             "/DAppName=${{ steps.meta.outputs.app_name }}" `
+            "/DAppExeName=${{ steps.meta.outputs.app_exe }}" `
             "/DAppVersion=${{ steps.meta.outputs.app_version }}" `
             "/DPublisher=${{ steps.meta.outputs.publisher }}" `
             packaging\smartvault.iss
@@ -78,8 +93,8 @@ jobs:
         shell: pwsh
         run: |
           $tag = if ($env:GITHUB_REF_NAME -like "v*") { $env:GITHUB_REF_NAME } else { "v${{ steps.meta.outputs.app_version }}" }
-          $exe = "dist/installers/${{ steps.meta.outputs.app_name }}-Setup-${{ steps.meta.outputs.app_version }}.exe"
-          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/${{ steps.meta.outputs.app_name }}-Setup-${{ steps.meta.outputs.app_version }}.exe"
+          $exe = "dist/installers/${{ steps.meta.outputs.app_exe }}-Setup-${{ steps.meta.outputs.app_version }}.exe"
+          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/${{ steps.meta.outputs.app_exe }}-Setup-${{ steps.meta.outputs.app_version }}.exe"
           uv run python scripts/generate_release_manifest.py "$exe" --download-url "$url" --notes "${{ inputs.release_notes }}"
 
       - name: Upload build artifacts

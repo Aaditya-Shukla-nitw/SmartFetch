@@ -12,6 +12,7 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QApplication
 
+from sfs.__version__ import APP_NAME
 from sfs.config import Settings
 from sfs.container import SfsContainer
 from sfs.desktop.design import StatusBadge
@@ -69,10 +70,10 @@ def test_active_nav_state_and_window_title_follow_navigation(win) -> None:
     assert win._nav_buttons["folders"][0].is_active()
     assert win._nav_buttons["folders"][0].accessibleDescription() == "Current page"
     assert not win._nav_buttons["home"][0].is_active()
-    assert win.windowTitle() == "Folder Watch — SmartVault"
+    assert win.windowTitle() == f"Folder Watch — {APP_NAME}"
     win.go_back()
     assert win._nav_buttons["home"][0].is_active()
-    assert win.windowTitle() == "Home — SmartVault"
+    assert win.windowTitle() == f"Home — {APP_NAME}"
 
 
 def test_back_forward_are_accessible_icon_buttons(win) -> None:

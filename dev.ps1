@@ -69,6 +69,21 @@ switch ($Task) {
         & $Python (Join-Path $PSScriptRoot "scripts\generate_icons.py")
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         & $Python -m PyInstaller --noconfirm --clean (Join-Path $PSScriptRoot "packaging\smartvault.spec") @ExtraArgs
-        exit $LASTEXITCODE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $appExe = (& $Python -c "from sfs.__version__ import APP_EXE_NAME; print(APP_EXE_NAME)").Trim()
+        $exe = Join-Path $PSScriptRoot "dist\$appExe\$appExe.exe"
+        Write-Host "Running frozen self-test from TEMP: $exe --self-test" -ForegroundColor Cyan
+        Push-Location $env:TEMP
+        try {
+            $p = Start-Process -FilePath $exe -ArgumentList "--self-test" -Wait -PassThru
+            $code = $p.ExitCode
+        } finally {
+            Pop-Location
+        }
+        if ($code -ne 0) {
+            throw "Frozen self-test FAILED (exit code $code). Check %LOCALAPPDATA%\NextGenFileSystem\logs\startup-error.log"
+        }
+        Write-Host "Frozen self-test PASSED (exit code 0)" -ForegroundColor Green
+        exit 0
     }
 }

@@ -19,7 +19,7 @@ from xml.sax.saxutils import escape
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from sfs.__version__ import APP_DESCRIPTION, APP_NAME, APP_SLUG, PUBLISHER_NAME, __version__  # noqa: E402
+from sfs.__version__ import APP_DESCRIPTION, APP_EXE_NAME, APP_NAME, APP_SLUG, PUBLISHER_NAME, __version__  # noqa: E402
 
 
 def to_msix_version(version: str) -> str:
@@ -36,11 +36,12 @@ def render_appx_manifest(
     publisher_cn: str,
     version: str,
     app_name: str = APP_NAME,
+    exe_name: str = APP_EXE_NAME,
     publisher_display: str = PUBLISHER_NAME,
     description: str = APP_DESCRIPTION,
 ) -> str:
     msix_ver = to_msix_version(version)
-    safe_id = "".join(ch for ch in app_name if ch.isalnum()) or "SmartVault"
+    safe_id = "".join(ch for ch in exe_name if ch.isalnum()) or "SmartFetch"
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -71,7 +72,7 @@ def render_appx_manifest(
   <Applications>
     <Application
       Id="{safe_id}"
-      Executable="App\\{escape(app_name)}.exe"
+      Executable="App\\{escape(exe_name)}.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="{escape(app_name)}"
@@ -105,9 +106,16 @@ def find_makeappx() -> Path | None:
     return None
 
 
-def build_msix(identity_name: str, publisher_cn: str, pack: bool = True) -> Path:
-    dist_app = ROOT / "dist" / APP_NAME
-    if not (dist_app / f"{APP_NAME}.exe").exists():
+def build_msix(
+    identity_name: str,
+    publisher_cn: str,
+    *,
+    display_name: str = APP_NAME,
+    publisher_display: str = PUBLISHER_NAME,
+    pack: bool = True,
+) -> Path:
+    dist_app = ROOT / "dist" / APP_EXE_NAME
+    if not (dist_app / f"{APP_EXE_NAME}.exe").exists():
         raise FileNotFoundError(
             f"Standalone bundle not found at {dist_app}. Run `.\\dev.ps1 build` first."
         )
@@ -125,17 +133,23 @@ def build_msix(identity_name: str, publisher_cn: str, pack: bool = True) -> Path
 
     shutil.copytree(dist_app, stage_dir / "App")
     shutil.copytree(msix_assets, stage_dir / "Assets")
+    for doc_name in ("LICENSE", "PRIVACY.md"):
+        src_doc = ROOT / doc_name
+        if src_doc.exists():
+            shutil.copy2(src_doc, stage_dir / doc_name)
 
     manifest_xml = render_appx_manifest(
         identity_name=identity_name,
         publisher_cn=publisher_cn,
         version=__version__,
+        app_name=display_name,
+        publisher_display=publisher_display,
     )
     (stage_dir / "AppxManifest.xml").write_text(manifest_xml, encoding="utf-8")
 
     out_dir = ROOT / "dist" / "msix"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_msix = out_dir / f"{APP_NAME}-{__version__}-x64.msix"
+    out_msix = out_dir / f"{APP_EXE_NAME}-{__version__}-x64.msix"
 
     if not pack:
         print(f"Staged MSIX directory at {stage_dir}")
@@ -169,9 +183,25 @@ def main() -> None:
         default="CN=SmartVaultDev",
         help="Partner Center Package/Identity/Publisher CN (replace before Store upload)",
     )
+    parser.add_argument(
+        "--display-name",
+        default=APP_EXE_NAME,
+        help="Exact Partner Center reserved product name (e.g. SmartFetch)",
+    )
+    parser.add_argument(
+        "--publisher-display",
+        default=PUBLISHER_NAME,
+        help="Exact Partner Center Publisher Display Name",
+    )
     parser.add_argument("--stage-only", action="store_true", help="Only stage files without calling makeappx.exe")
     args = parser.parse_args()
-    build_msix(args.identity_name, args.publisher_cn, pack=not args.stage_only)
+    build_msix(
+        args.identity_name,
+        args.publisher_cn,
+        display_name=args.display_name,
+        publisher_display=args.publisher_display,
+        pack=not args.stage_only,
+    )
 
 
 if __name__ == "__main__":

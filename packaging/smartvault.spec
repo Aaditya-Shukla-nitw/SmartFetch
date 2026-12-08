@@ -19,7 +19,7 @@ _mod = importlib.util.module_from_spec(_spec)
 assert _spec and _spec.loader
 _spec.loader.exec_module(_mod)
 
-APP_NAME = _mod.APP_NAME
+APP_NAME = _mod.APP_EXE_NAME
 ICON_PATH = ROOT / "packaging" / "assets" / "app_icon.ico"
 
 datas = []
@@ -27,6 +27,8 @@ binaries = []
 hiddenimports = [
     "sqlite_vec",
     "onnxruntime",
+    "huggingface_hub",
+    "httpx",
     "tokenizers",
     "pypdfium2",
     "docx",
@@ -76,7 +78,6 @@ excludes = [
     "ruff",
     "fastapi",
     "uvicorn",
-    "httpx",
     "starlette",
     "PySide6.QtWebEngineCore",
     "PySide6.QtWebEngineWidgets",

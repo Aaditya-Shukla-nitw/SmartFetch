@@ -126,7 +126,7 @@ class SmartVaultWindow(QMainWindow):
         self._photo_count = 0
         self._doc_count = 0
 
-        self.setWindowTitle("SmartVault")
+        self.setWindowTitle(APP_NAME)
         self.setWindowIcon(make_app_icon())
         self.setMinimumSize(880, 560)
         self._apply_initial_geometry()
@@ -413,7 +413,7 @@ class SmartVaultWindow(QMainWindow):
         self._stack.setCurrentWidget(self._page_widgets[key])
         title = _PAGE_TITLES.get(key, key.title())
         self._crumb_lbl.setText(title)
-        self.setWindowTitle(f"{title} — SmartVault")
+        self.setWindowTitle(f"{title} — {APP_NAME}")
 
         if key == "folders":
             self.folders_view.refresh_lists()
