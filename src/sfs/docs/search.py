@@ -62,6 +62,7 @@ class DocSearchEngine:
         doc_type: str | None = None,
         exclude_doc_types: set[str] | None = None,
         path_prefix: str | None = None,
+        intent: str = "content",
     ) -> list[DocSearchResult]:
         q = query.strip()
         if not q:
@@ -148,15 +149,13 @@ class DocSearchEngine:
             if prev is None or entry["rrf"] > prev["rrf"]:
                 best_by_content[content_id] = entry
 
-        if not best_by_content:
-            return []
-
         files_map = self.doc_repo.get_files_for_contents(list(best_by_content.keys()))
         norm_type = doc_type.strip().lower() if doc_type else None
         norm_excluded = {t.strip().lower() for t in exclude_doc_types} if exclude_doc_types else set()
         norm_prefix = path_prefix.strip().lower() if path_prefix else None
 
         scored_results: list[DocSearchResult] = []
+        filename_results: list[DocSearchResult] = []
         for content_id, entry in best_by_content.items():
             files = files_map.get(content_id, [])
             if not files:
@@ -182,12 +181,16 @@ class DocSearchEngine:
                     continue
 
                 score = float(entry["rrf"])
-                # Filename boost: strongly rewards direct filename matches on meaningful terms
-                fname_lower = f["filename"].lower()
+                # Both intents retain filename evidence, with a stronger weight for Filename.
                 if query_words:
+                    fname_lower = f["filename"].lower()
                     fname_hits = sum(1 for w in query_words if w in fname_lower)
-                    if fname_hits > 0:
-                        score += 0.030 * (fname_hits / len(query_words))
+                    if intent == "filename" and fname_hits:
+                        score += 0.18 * (fname_hits / len(query_words))
+                    elif intent == "content" and fname_hits:
+                        score += 0.03 * (fname_hits / len(query_words))
+                    if q.lower() in fname_lower:
+                        score += 0.12 if intent == "filename" else 0.02
 
                 scored_results.append(
                     DocSearchResult(
@@ -206,9 +209,56 @@ class DocSearchEngine:
                     )
                 )
 
+        if intent == "filename" and query_words:
+            # Search file basenames directly so matches do not depend on OCR/text
+            # extraction or on appearing in the semantic candidate pool.
+            for f in self.doc_repo.search_filename(q):
+                f_type = f["doc_type"].lower()
+                if norm_type and f_type != norm_type:
+                    continue
+                if norm_excluded and f_type in norm_excluded:
+                    continue
+                if norm_prefix and not f["path"].lower().startswith(norm_prefix):
+                    continue
+                if not Path(f["path"]).is_file():
+                    continue
+
+                fname_lower = f["filename"].lower()
+                matched = sum(term in fname_lower for term in query_words)
+                if not matched:
+                    continue
+                coverage = matched / len(query_words)
+                score = 0.45 + 0.35 * coverage
+                if q.lower() in fname_lower:
+                    score += 0.20
+                filename_results.append(
+                    DocSearchResult(
+                        file_id=int(f["file_id"]),
+                        path=f["path"],
+                        filename=f["filename"],
+                        doc_type=f["doc_type"],
+                        page_num=0,
+                        page_count=int(f["page_count"]),
+                        ocr_pages=int(f["ocr_pages"]),
+                        score=round(score, 5),
+                        match_kind="filename",
+                        snippet="",
+                        size_bytes=int(f["size_bytes"]),
+                        mtime_ns=int(f["mtime_ns"]),
+                    )
+                )
+
+        # Apply weak-tail pruning to content/FTS candidates before adding direct
+        # filename results, so one exact name cannot disable this cutoff.
         scored_results.sort(key=lambda r: r.score, reverse=True)
-        # Drop weak tail noise when strong matches exist rather than padding to limit
         if len(scored_results) > 1 and scored_results[0].score >= 0.030:
             cutoff = scored_results[0].score * 0.52
             scored_results = [r for r in scored_results if r.score >= cutoff]
+
+        if filename_results:
+            by_file_id = {result.file_id: result for result in scored_results}
+            by_file_id.update({result.file_id: result for result in filename_results})
+            scored_results = list(by_file_id.values())
+
+        scored_results.sort(key=lambda r: r.score, reverse=True)
         return scored_results[:limit]

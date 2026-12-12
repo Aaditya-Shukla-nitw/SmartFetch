@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     doc_max_chunks_per_file: int = 80
     doc_binary_candidate_pool: int = 100
     doc_min_semantic_similarity: float = 0.62
-    doc_pdf_ocr_min_chars: int = 30
+    # OCR pages with only short headers/footers as well as completely scanned pages.
+    doc_pdf_ocr_min_chars: int = 80
     supported_doc_exts: set[str] = Field(
         default_factory=lambda: {".pdf", ".docx", ".pptx", ".txt", ".md", ".csv", ".tsv", ".json", ".log"}
     )

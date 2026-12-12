@@ -2,75 +2,40 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from sfs.__version__ import APP_MOTTO, APP_NAME
 from sfs.desktop.drag_drop import FolderDropZone
-from sfs.desktop.theme import COLOR_ACCENT, make_glyph_icon
-
-_DEFAULT_RECENT = [
-    "medical form",
-    "electricity bill",
-    "mountain photos",
-    "receipts",
-]
-
-
-class _ActionCard(QPushButton):
-    def __init__(
-        self,
-        icon_kind: str,
-        title: str,
-        description: str,
-        icon_color: str = COLOR_ACCENT,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setProperty("class", "actionCard")
-        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName(title)
-        self.setAccessibleDescription(description)
-        self.setMinimumHeight(118)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(8)
-
-        icon_lbl = QLabel()
-        icon_lbl.setPixmap(make_glyph_icon(icon_kind, color=icon_color, size=24).pixmap(24, 24))
-        layout.addWidget(icon_lbl)
-
-        title_lbl = QLabel(title)
-        title_lbl.setProperty("class", "cardTitle")
-        layout.addWidget(title_lbl)
-
-        desc_lbl = QLabel(description)
-        desc_lbl.setProperty("class", "cardDesc")
-        desc_lbl.setWordWrap(True)
-        layout.addWidget(desc_lbl)
-        layout.addStretch(1)
 
 class HomeView(QWidget):
-    """Clean SmartVault Home screen with 4 action cards, recent searches, and quick folder drop zone."""
+    """Home screen with primary search, live results, and folder drop zone."""
 
     # Signals keep this page independent: the main window handles navigation and app-wide actions.
     navigate_requested = Signal(str)
-    search_requested = Signal(str)
+    search_requested = Signal(str, str)
+    search_intent_changed = Signal(str)
     folders_dropped_on_home = Signal(list)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._recent_queries: list[str] = list(_DEFAULT_RECENT)
+        self._search_intent = "filename"
+        self._results_view: QWidget | None = None
+        self._search_debounce = QTimer(self)
+        self._search_debounce.setSingleShot(True)
+        self._search_debounce.setInterval(260)
+        self._search_debounce.timeout.connect(self.submit_search)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -86,8 +51,8 @@ class HomeView(QWidget):
         scroll.setWidget(body)
 
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(32, 28, 32, 28)
-        layout.setSpacing(22)
+        layout.setContentsMargins(20, 14, 20, 4)
+        layout.setSpacing(12)
 
         # Header
         hdr = QVBoxLayout()
@@ -100,67 +65,51 @@ class HomeView(QWidget):
         hdr.addWidget(subtitle)
         layout.addLayout(hdr)
 
-        # 4 Action Cards
-        cards_row = QHBoxLayout()
-        cards_row.setSpacing(14)
+        # Primary search replaces the old navigation cards on Home.
+        search_row = QHBoxLayout()
+        search_row.setSpacing(10)
+        self._search_input = QLineEdit()
+        self._search_input.setObjectName("FindSearchInput")
+        self._search_input.setPlaceholderText("Search by filename or what was in the file…")
+        self._search_input.setAccessibleName("Search files")
+        self._search_input.textChanged.connect(self._on_search_text_changed)
+        self._search_input.returnPressed.connect(self.submit_search)
+        search_row.addWidget(self._search_input, 1)
 
-        card_find = _ActionCard(
-            "find",
-            "Find Files",
-            "Search by meaning, text or content",
-            icon_color="#1A73E8",
-        )
-        card_find.clicked.connect(lambda _checked=False: self.navigate_requested.emit("find"))
+        search_button = QPushButton("Search")
+        search_button.setProperty("class", "primaryBtn")
+        search_button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        search_button.clicked.connect(self.submit_search)
+        search_row.addWidget(search_button)
+        layout.addLayout(search_row)
 
-        card_sort = _ActionCard(
-            "organize",
-            "Smart Sort",
-            "Organize files using natural language",
-            icon_color="#2563EB",
-        )
-        card_sort.clicked.connect(lambda _checked=False: self.navigate_requested.emit("organize"))
+        intent_row = QHBoxLayout()
+        intent_row.setSpacing(8)
+        intent_label = QLabel("I remember:")
+        intent_label.setObjectName("SearchIntentLabel")
+        intent_row.addWidget(intent_label)
+        self._intent_group = QButtonGroup(self)
+        self._intent_group.setExclusive(True)
+        self._intent_buttons: dict[str, QPushButton] = {}
+        for value, label in (("filename", "Filename"), ("content", "What was in the file")):
+            button = QPushButton(label)
+            button.setProperty("class", "searchIntentBtn")
+            button.setProperty("active", value == self._search_intent)
+            button.setCheckable(True)
+            button.setChecked(value == self._search_intent)
+            button.setAccessibleName(f"Search by {label.lower()}")
+            button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            button.clicked.connect(lambda _checked=False, intent=value: self.set_search_intent(intent))
+            self._intent_group.addButton(button)
+            self._intent_buttons[value] = button
+            intent_row.addWidget(button)
+        intent_row.addStretch(1)
+        layout.addLayout(intent_row)
 
-        card_ocr = _ActionCard(
-            "ocr",
-            "Documents",
-            "Find text inside PDFs, notes and scans",
-            icon_color="#0284C7",
-        )
-        card_ocr.clicked.connect(lambda _checked=False: self.navigate_requested.emit("docs"))
-
-        card_col = _ActionCard(
-            "collections",
-            "Collections",
-            "Group related photos automatically",
-            icon_color="#D97706",
-        )
-        card_col.clicked.connect(lambda _checked=False: self.navigate_requested.emit("collections"))
-
-        for card in (card_find, card_sort, card_ocr, card_col):
-            cards_row.addWidget(card, 1)
-        layout.addLayout(cards_row)
-
-        # Recent Searches (dedicated horizontal scroll strip so the main Home page never scrolls sideways)
-        recent_wrap = QVBoxLayout()
-        recent_wrap.setSpacing(8)
-        recent_hdr = QLabel("Recent Searches")
-        recent_hdr.setObjectName("SectionHeading")
-        recent_wrap.addWidget(recent_hdr)
-
-        self._recent_scroll = QScrollArea()
-        self._recent_scroll.setWidgetResizable(True)
-        self._recent_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._recent_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._recent_scroll.setFixedHeight(48)
-
-        chips_host = QWidget()
-        self._chips_row = QHBoxLayout(chips_host)
-        self._chips_row.setContentsMargins(0, 2, 0, 2)
-        self._chips_row.setSpacing(8)
-        self._recent_scroll.setWidget(chips_host)
-        recent_wrap.addWidget(self._recent_scroll)
-        self._rebuild_recent_chips()
-        layout.addLayout(recent_wrap)
+        self._results_slot = QVBoxLayout()
+        self._results_slot.setContentsMargins(0, 0, 0, 0)
+        self._results_slot.setSpacing(0)
+        layout.addLayout(self._results_slot, 1)
 
         # Quick Drag-and-Drop Strip
         drop_wrap = QVBoxLayout()
@@ -177,36 +126,40 @@ class HomeView(QWidget):
         drop_wrap.addWidget(self._drop_zone)
         layout.addLayout(drop_wrap)
 
-        layout.addStretch(1)
-
-    def record_search(self, query: str) -> None:
-        q = " ".join(query.strip().split())
-        if not q:
+    def set_search_intent(self, intent: str) -> None:
+        if intent not in self._intent_buttons:
             return
-        ql = q.lower()
-        # Collapse progressive typing prefixes so live debounced search doesn't spam half-typed chips
-        if self._recent_queries:
-            top_l = self._recent_queries[0].lower()
-            if ql.startswith(top_l) or top_l.startswith(ql):
-                self._recent_queries[0] = q
-                self._rebuild_recent_chips()
-                return
-        self._recent_queries = [x for x in self._recent_queries if x.lower() != ql]
-        self._recent_queries.insert(0, q)
-        self._recent_queries = self._recent_queries[:6]
-        self._rebuild_recent_chips()
+        self._search_intent = intent
+        for value, button in self._intent_buttons.items():
+            active = value == intent
+            button.setChecked(active)
+            button.setProperty("active", active)
+            button.style().unpolish(button)
+            button.style().polish(button)
+        self.search_intent_changed.emit(intent)
+        if self._search_input.text().strip():
+            self.submit_search()
 
-    def _rebuild_recent_chips(self) -> None:
-        while self._chips_row.count():
-            item = self._chips_row.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+    def submit_search(self) -> None:
+        self._search_debounce.stop()
+        self.search_requested.emit(self._search_input.text(), self._search_intent)
 
-        for q in self._recent_queries:
-            btn = QPushButton(q)
-            btn.setProperty("class", "chipBtn")
-            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            btn.clicked.connect(lambda _checked=False, text=q: self.search_requested.emit(text))
-            self._chips_row.addWidget(btn)
-        self._chips_row.addStretch(1)
+    def _on_search_text_changed(self, text: str) -> None:
+        if text.strip():
+            self._search_debounce.start()
+        else:
+            self._search_debounce.stop()
+            self.submit_search()
+
+    def set_results_view(self, view: QWidget) -> None:
+        if self._results_view is not None:
+            self._results_slot.removeWidget(self._results_view)
+            self._results_view.setParent(None)
+        self._results_view = view
+        view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        view.setMinimumHeight(320)
+        self._results_slot.addWidget(view, 1)
+
+    def focus_search_input(self) -> None:
+        self._search_input.setFocus()
+        self._search_input.selectAll()

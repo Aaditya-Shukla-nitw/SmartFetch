@@ -19,6 +19,7 @@ from sfs.docs.types import DocSearchResult
 from sfs.platform.memory import release_unused_memory
 
 SearchMode = Literal["all", "documents", "images", "pdf", "docx", "pptx", "text", "ocr"]
+SearchIntent = Literal["filename", "content"]
 
 
 @dataclass
@@ -29,12 +30,14 @@ class SearchBundle:
     elapsed_ms: float
     doc_results: list[DocSearchResult] = field(default_factory=list)
     image_results: list[SearchResult] = field(default_factory=list)
+    intent: SearchIntent = "filename"
 
 
 def run_desktop_search(
     container: SfsContainer,
     query: str,
     mode: SearchMode = "all",
+    intent: SearchIntent = "filename",
     *,
     seq_id: int = 0,
     limit: int = 8,
@@ -50,31 +53,32 @@ def run_desktop_search(
     q = query.strip()
     t0 = time.perf_counter()
     if not q:
-        return SearchBundle(query=q, mode=mode, seq_id=seq_id, elapsed_ms=0.0)
+        return SearchBundle(query=q, mode=mode, intent=intent, seq_id=seq_id, elapsed_ms=0.0)
 
     doc_hits: list[DocSearchResult] = []
     img_hits: list[SearchResult] = []
 
     if mode == "all":
         doc_hits = container.doc_search_engine.search(
-            q, limit=limit, exclude_doc_types={"image_ocr"}
+            q, limit=limit, exclude_doc_types={"image_ocr"}, intent=intent
         )
-        img_hits = container.search_engine.search(SearchQuery(query=q, limit=limit))
+        img_hits = container.search_engine.search(SearchQuery(query=q, limit=limit), intent=intent)
     elif mode == "documents":
         doc_hits = container.doc_search_engine.search(
-            q, limit=limit, exclude_doc_types={"image_ocr"}
+            q, limit=limit, exclude_doc_types={"image_ocr"}, intent=intent
         )
     elif mode in ("pdf", "docx", "pptx", "text"):
-        doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type=mode)
+        doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type=mode, intent=intent)
     elif mode == "ocr":
-        doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type="image_ocr")
+        doc_hits = container.doc_search_engine.search(q, limit=limit, doc_type="image_ocr", intent=intent)
     elif mode == "images":
-        img_hits = container.search_engine.search(SearchQuery(query=q, limit=limit))
+        img_hits = container.search_engine.search(SearchQuery(query=q, limit=limit), intent=intent)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return SearchBundle(
         query=q,
         mode=mode,
+        intent=intent,
         seq_id=seq_id,
         elapsed_ms=elapsed_ms,
         doc_results=doc_hits,
@@ -186,11 +190,14 @@ def make_qt_search_thread(container: SfsContainer):
             self._lock = threading.Lock()
             self._event = threading.Event()
             self._stop = False
-            self._pending: tuple[str, SearchMode, int, int] | None = None
+            self._pending: tuple[str, SearchMode, SearchIntent, int, int] | None = None
 
-        def submit(self, query: str, mode: SearchMode, seq_id: int, limit: int = 8) -> None:
+        def submit(
+            self, query: str, mode: SearchMode, seq_id: int, limit: int = 8,
+            intent: SearchIntent = "filename",
+        ) -> None:
             with self._lock:
-                self._pending = (query, mode, seq_id, limit)
+                self._pending = (query, mode, intent, seq_id, limit)
             self._event.set()
 
         def stop(self) -> None:
@@ -208,10 +215,10 @@ def make_qt_search_thread(container: SfsContainer):
                         self._pending = None
                     if req is None:
                         break
-                    query, mode, seq_id, limit = req
+                    query, mode, intent, seq_id, limit = req
                     try:
                         bundle = run_desktop_search(
-                            container, query, mode, seq_id=seq_id, limit=limit
+                            container, query, mode, intent=intent, seq_id=seq_id, limit=limit
                         )
                         self.finished_search.emit(bundle)
                     except Exception as exc:

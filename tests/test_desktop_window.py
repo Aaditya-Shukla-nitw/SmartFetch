@@ -170,7 +170,7 @@ def test_folder_watch_redesign_has_table_summary_and_selection_footer(
         win.close()
 
 
-def test_home_action_cards_are_keyboard_accessible_buttons(qapp, window_container) -> None:
+def test_home_is_primary_search_view_without_duplicate_action_cards(qapp, window_container) -> None:
     win = SmartVaultWindow(window_container)
     try:
         cards = [
@@ -179,15 +179,10 @@ def test_home_action_cards_are_keyboard_accessible_buttons(qapp, window_containe
             if widget.property("class") == "actionCard"
         ]
 
-        assert len(cards) == 4
-        assert {card.accessibleName() for card in cards} == {
-            "Find Files",
-            "Smart Sort",
-            "Documents",
-            "Collections",
-        }
-        assert all(card.accessibleDescription() for card in cards)
-        assert all(card.focusPolicy() == Qt.FocusPolicy.StrongFocus for card in cards)
+        assert cards == []
+        assert win.home_view._search_input.isVisible() is False  # Home is not shown until the window is shown.
+        assert win.home_view._search_input.accessibleName() == "Search files"
+        assert win.home_view._results_view is win.find_view
     finally:
         win.close()
 
@@ -929,25 +924,14 @@ def test_folders_view_auto_starts_progress_timer_for_startup_reconciliation(
         win.close()
 
 
-def test_home_recent_searches_scroll_independently_and_collapse_prefixes(
-    qapp, window_container
-) -> None:
-    """Regression test: Recent Searches scrolls in its own strip and collapses half-typed prefixes."""
-    from PySide6.QtCore import Qt
-
+def test_home_has_no_duplicate_recent_search_strip(qapp, window_container) -> None:
+    """Home uses the embedded live results area instead of the retired Recent Searches strip."""
     win = SmartVaultWindow(window_container)
     try:
         hv = win.home_view
         assert hv._page_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        assert hv._recent_scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
-
-        hv.record_search("computer networks auton")
-        hv.record_search("computer networks autonomous")
-        hv.record_search("computer networks autonomous systems")
-
-        assert hv._recent_queries[0] == "computer networks autonomous systems"
-        assert "computer networks auton" not in hv._recent_queries
-        assert "computer networks autonomous" not in hv._recent_queries
+        assert not hasattr(hv, "_recent_scroll")
+        assert hv._results_view is win.find_view
     finally:
         win.close()
 
@@ -1007,12 +991,14 @@ def test_publish_labels_documents_folder_watch_and_coming_soon_tabs(qapp, test_c
 
     win = SmartVaultWindow(test_container)
     try:
-        assert win._nav_buttons["docs"][0].label() == "Documents"
+        nav_labels = {button.label() for button, _icon in win._nav_buttons.values()}
+        assert "Home" in nav_labels
+        assert not nav_labels.intersection({"Find", "Documents", "Images"})
         assert win._nav_buttons["folders"][0].label() == "Folder Watch"
         assert win.find_view._docs_col_title.text() == "Documents"
 
         win.navigate_to("docs")
-        assert win._crumb_lbl.text() == "Documents"
+        assert win._crumb_lbl.text() == "Home"
 
         win.navigate_to("folders")
         assert win._crumb_lbl.text() == "Folder Watch"

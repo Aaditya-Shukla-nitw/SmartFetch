@@ -126,9 +126,11 @@ def seed_stress_workspace(base_dir: Path, *, use_real: bool = False, seed: int |
         ocr_backend=_SnapshotOcrBackend(),
     )
 
-    docs_dir = base_dir / "Work_Documents_2026_Archive_Final_v3"
-    photos_dir = base_dir / "Family_Photos_Summer_Vacation_HighRes"
-    empty_dir = base_dir / "Empty_Watch_Folder_Pending_Sync"
+    # Keep generated paths short enough for Windows' legacy file APIs when pytest
+    # supplies a deeply nested sandbox temp directory.
+    docs_dir = base_dir / "Docs"
+    photos_dir = base_dir / "Photos"
+    empty_dir = base_dir / "Empty"
     for d in (docs_dir, photos_dir, empty_dir):
         d.mkdir(parents=True, exist_ok=True)
 
@@ -153,20 +155,20 @@ def seed_stress_workspace(base_dir: Path, *, use_real: bool = False, seed: int |
         raise
 
     if not use_real or pdf_path is None:
-        pdf_path = docs_dir / "Q4_2026_Enterprise_Architecture_Compliance_Review_Draft_Final_Signed.pdf"
+        pdf_path = docs_dir / "Architecture_Review.pdf"
         _make_pdf(pdf_path)
-        (docs_dir / "Annual_Budget_Reconciliation_Notes_Department_Finance_2026_Revised.txt").write_text(
+        (docs_dir / "Budget_Notes.txt").write_text(
             "Quarterly Architecture Compliance Review 2026 budget reconciliation notes and local audit checklist.",
             encoding="utf-8",
         )
         _make_photo(
-            photos_dir / "IMG_20260718_Sunset_Beach_Panorama_Wide_Shot_Edited_v2.png",
+            photos_dir / "IMG_20260718_Sunset.png",
             (234, 120, 56),
             (37, 99, 235),
             "Sunset Panorama",
         )
         _make_photo(
-            photos_dir / "IMG_20260719_Mountain_Trail_Morning_Light_HighRes.png",
+            photos_dir / "IMG_20260719_Mountain.png",
             (34, 139, 92),
             (245, 158, 11),
             "Mountain Trail",
@@ -241,8 +243,6 @@ def capture_snapshots(
             win = SmartVaultWindow(container)
             win.set_engine_ready(True)
             win.refresh_counts()
-            for q in ("architecture compliance 2026", "sunset beach panorama", "budget reconciliation"):
-                win.home_view.record_search(q)
             win.show()
             _pump(app, 0.1)
 
@@ -260,6 +260,13 @@ def capture_snapshots(
                     if screen == "home":
                         win.find_view.preview_pane.hide()
                         win.navigate_to("home")
+                        win.home_view._search_input.setText("architecture compliance 2026")
+                        win._on_search_requested("architecture compliance 2026", "content")
+                        _wait_until(
+                            app,
+                            lambda: win.find_view._search_state == "results",
+                            timeout=8.0,
+                        )
                     elif screen == "folders":
                         win.navigate_to("folders")
                         win.notify(

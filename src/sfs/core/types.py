@@ -70,6 +70,7 @@ class SearchResult(BaseModel):
     similarity: float
     size_bytes: int
     mtime_ns: int
+    match_kind: str = "visual"
 
 
 class IndexStatus(BaseModel):
