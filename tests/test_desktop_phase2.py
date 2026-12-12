@@ -213,16 +213,20 @@ def test_find_view_discards_search_results_and_errors_after_query_is_cleared(
         win.close()
 
 
-def test_sidebar_docs_and_images_modes_and_clean_thread_shutdown(qapp, indexed_container) -> None:
-    """Navigating to Docs/Images configures FindView cleanly and closing window stops background QThreads."""
+def test_home_is_single_search_entry_and_workers_stop_on_close(qapp, indexed_container) -> None:
+    """Home owns search; document/image filters remain available without duplicate nav entries."""
     win = SmartVaultWindow(indexed_container)
+    labels = {button.label() for button, _icon in win._nav_buttons.values()}
+    assert "Home" in labels
+    assert not labels.intersection({"Find", "Documents", "Images"})
+
     win.navigate_to("docs")
+    assert win.current_page() == "home"
     assert win.find_view._mode == "documents"
-    assert win.find_view._layout_mode == "list"
 
     win.navigate_to("images")
+    assert win.current_page() == "home"
     assert win.find_view._mode == "images"
-    assert win.find_view._layout_mode == "grid"
 
     win.close()
     assert not win.find_view._search_thread.isRunning()
@@ -254,7 +258,7 @@ def test_find_view_explicit_searching_and_failure_clears_previous_results(
         monkeypatch.setattr(
             fv._search_thread,
             "submit",
-            lambda q, mode, seq, limit=10: captured.append((q, mode, seq, limit)),
+            lambda q, mode, seq, limit=10, intent="filename": captured.append((q, mode, seq, limit, intent)),
         )
         fv.set_query_and_search("quarterly audit")
         qapp.processEvents()

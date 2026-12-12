@@ -292,6 +292,31 @@ QLabel#MutedNote {{
     font-size: {t.supporting.size_px}px;
     font-weight: {t.supporting.weight};
 }}
+QLabel#SearchIntentLabel {{
+    color: {c.text_secondary};
+    font-size: {t.button.size_px}px;
+    font-weight: 500;
+}}
+QPushButton.searchIntentBtn {{
+    background-color: {c.surface};
+    border: 2px solid {c.border};
+    border-radius: {r.md}px;
+    color: {c.text_primary};
+    padding: 7px 14px;
+}}
+QPushButton.searchIntentBtn:hover:enabled {{
+    background-color: {c.hover};
+    border-color: {c.primary_border};
+}}
+QPushButton.searchIntentBtn:focus {{
+    border: 2px solid {c.focus_ring};
+}}
+QPushButton.searchIntentBtn[active="true"] {{
+    background-color: {c.primary_soft};
+    border: 2px solid {c.primary_border};
+    color: {c.primary};
+    font-weight: 600;
+}}
 QLabel.cardTitle {{
     color: {c.text_primary};
     font-size: {t.card_heading.size_px}px;

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
+import re
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -432,6 +433,33 @@ class FileRepository:
             _FILE_JOIN_SQL + " WHERE f.content_id = ?", (content_id,)
         ).fetchall()
         return [self._row_to_record(r) for r in rows]
+
+    def search_filename(self, query: str, limit: int = 500) -> list[FileRecord]:
+        """Find indexed image files by basename without requiring a visual match."""
+        terms = re.findall(r"[A-Za-z0-9_]+", query.lower())[:16]
+        if not terms:
+            return []
+        def like_pattern(value: str) -> str:
+            escaped = value.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            return f"%{escaped}%"
+
+        patterns = [like_pattern(term) for term in terms]
+        coverage = " + ".join(
+            "CASE WHEN lower(f.filename) LIKE ? ESCAPE '!' THEN 1 ELSE 0 END"
+            for _ in terms
+        )
+        clauses = " OR ".join(
+            "lower(f.filename) LIKE ? ESCAPE '!'" for _ in terms
+        )
+        rows = self.db.get_conn().execute(
+            _FILE_JOIN_SQL
+            + f" WHERE f.status = 'indexed' AND ({clauses})"
+            + f" ORDER BY ({coverage}) DESC, "
+            + "CASE WHEN lower(f.filename) LIKE ? ESCAPE '!' THEN 1 ELSE 0 END DESC, "
+            + "f.filename COLLATE NOCASE LIMIT ?",
+            (*patterns, *patterns, like_pattern(query.strip().lower()), int(limit)),
+        ).fetchall()
+        return [self._row_to_record(row) for row in rows]
 
     def list_files_under_prefix(self, root_prefix: str) -> list[FileRecord]:
         norm_prefix = os.path.normcase(root_prefix.rstrip("\\/")) + os.sep

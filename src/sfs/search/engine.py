@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 from sfs.core.types import FileRecord, SearchQuery, SearchResult
 from sfs.models.base import VisionEmbedder
@@ -47,7 +48,7 @@ class SearchEngine:
             return False
         return True
 
-    def search(self, sq: SearchQuery) -> list[SearchResult]:
+    def search(self, sq: SearchQuery, *, intent: str = "content") -> list[SearchResult]:
         query_text = sq.query.strip()
         if not query_text:
             return []
@@ -64,7 +65,7 @@ class SearchEngine:
                 self.platform.normalize_path(sq.path_prefix).rstrip("\\/")
             )
 
-        results: list[SearchResult] = []
+        ranked_by_file: dict[int, tuple[float, SearchResult]] = {}
         top_sim: float | None = None
         for hit in hits:
             sim = round(1.0 - float(hit["distance"]), 4)
@@ -81,8 +82,15 @@ class SearchEngine:
                     continue
                 if top_sim is None:
                     top_sim = sim
-                results.append(
-                    SearchResult(
+                filename_score = 0.0
+                if intent == "filename":
+                    terms = re.findall(r"[A-Za-z0-9_]+", query_text.lower())
+                    if terms:
+                        filename = rec.filename.lower()
+                        filename_score = 0.35 * sum(term in filename for term in terms) / len(terms)
+                    if query_text.lower() in rec.filename.lower():
+                        filename_score += 0.20
+                result = SearchResult(
                         file_id=rec.id,
                         path=rec.path,
                         filename=rec.filename,
@@ -90,8 +98,33 @@ class SearchEngine:
                         size_bytes=rec.size_bytes,
                         mtime_ns=rec.mtime_ns,
                     )
-                )
-                if len(results) >= sq.limit:
-                    return results
+                ranked_by_file[rec.id] = (sim + filename_score, result)
 
-        return results
+        if intent == "filename":
+            terms = re.findall(r"[A-Za-z0-9_]+", query_text.lower())
+            for rec in self.file_repo.search_filename(query_text):
+                if not self._passes_filters(rec, sq, norm_prefix):
+                    continue
+                filename = rec.filename.lower()
+                matched = sum(term in filename for term in terms)
+                if not matched:
+                    continue
+                coverage = matched / max(1, len(terms))
+                filename_score = 1.0 + (0.5 * coverage)
+                if query_text.lower() in filename:
+                    filename_score += 0.25
+                result = SearchResult(
+                    file_id=rec.id,
+                    path=rec.path,
+                    filename=rec.filename,
+                    similarity=0.0,
+                    size_bytes=rec.size_bytes,
+                    mtime_ns=rec.mtime_ns,
+                    match_kind="filename",
+                )
+                previous = ranked_by_file.get(rec.id)
+                if previous is None or filename_score > previous[0]:
+                    ranked_by_file[rec.id] = (filename_score, result)
+
+        ranked_results = sorted(ranked_by_file.values(), key=lambda item: item[0], reverse=True)
+        return [result for _, result in ranked_results[: sq.limit]]

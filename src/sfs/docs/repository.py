@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
@@ -10,6 +11,8 @@ import numpy as np
 
 from sfs.docs.types import DocDetail, DocRoot, TextChunk
 from sfs.storage.db import Database
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now() -> str:
@@ -107,13 +110,17 @@ def extract_query_terms(raw: str) -> list[str]:
     return meaningful if meaningful else base
 
 
-def _sanitize_fts_query(raw: str) -> str:
+def _sanitize_fts_query(raw: str, *, operator: str = "OR") -> str:
     """Convert a free-form user query into a safe FTS5 query preserving alphanumeric IDs without stop-word noise."""
     filtered = extract_query_terms(raw)
     if not filtered:
         return ""
-    parts = [f'"{t}"*' if len(t) >= 3 else f'"{t}"' for t in filtered[:16]]
-    return " OR ".join(parts)
+    joiner = " AND " if operator.upper() == "AND" else " OR "
+    parts = []
+    for token in filtered[:16]:
+        safe_token = token.replace('"', '""')
+        parts.append(f'"{safe_token}"*' if len(safe_token) >= 3 else f'"{safe_token}"')
+    return joiner.join(parts)
 
 
 class DocRootRepository:
@@ -441,7 +448,25 @@ class DocRepository:
         return int(row["c"]) if row else 0
 
     def search_fts(self, query: str, limit: int = 40) -> list[dict[str, Any]]:
-        fts_query = _sanitize_fts_query(query)
+        terms = extract_query_terms(query)
+        if not terms:
+            return []
+
+        # Prefer conjunction for multi-term queries; broaden to OR when too few
+        # chunks satisfy every term so recall remains useful for short queries.
+        if len(terms) >= 2:
+            and_query = _sanitize_fts_query(query, operator="AND")
+            and_rows = self._run_fts_query(and_query, limit)
+            if and_rows is not None and len(and_rows) >= 5:
+                return and_rows
+
+        fts_query = _sanitize_fts_query(query, operator="OR")
+        if not fts_query:
+            return []
+        rows = self._run_fts_query(fts_query, limit)
+        return rows if rows is not None else []
+
+    def _run_fts_query(self, fts_query: str, limit: int) -> list[dict[str, Any]] | None:
         if not fts_query:
             return []
         try:
@@ -462,8 +487,41 @@ class DocRepository:
                 (fts_query, int(limit)),
             ).fetchall()
         except Exception:
-            return []
+            logger.warning("FTS5 document keyword query failed", exc_info=True)
+            return None
         return [dict(r) for r in rows]
+
+    def search_filename(self, query: str, limit: int = 500) -> list[dict[str, Any]]:
+        """Find indexed document files by basename, independently of extracted text."""
+        terms = extract_query_terms(query)
+        if not terms:
+            return []
+        terms = terms[:16]
+        def like_pattern(value: str) -> str:
+            escaped = value.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            return f"%{escaped}%"
+
+        clauses = ["LOWER(f.filename) LIKE ? ESCAPE '!'" for _ in terms]
+        patterns = [like_pattern(term) for term in terms]
+        coverage_order = " + ".join(
+            "CASE WHEN LOWER(f.filename) LIKE ? ESCAPE '!' THEN 1 ELSE 0 END" for _ in terms
+        )
+        phrase_pattern = like_pattern(query.strip())
+        rows = self.db.get_conn().execute(
+            f"""
+            SELECT f.id AS file_id, f.path, f.filename, f.size_bytes, f.mtime_ns,
+                   c.doc_type, c.page_count, c.ocr_pages
+            FROM doc_files f
+            JOIN doc_contents c ON c.id = f.content_id
+            WHERE ({" OR ".join(clauses)})
+            ORDER BY ({coverage_order}) DESC,
+                     CASE WHEN LOWER(f.filename) LIKE ? ESCAPE '!' THEN 1 ELSE 0 END DESC,
+                     f.filename COLLATE NOCASE
+            LIMIT ?
+            """,
+            (*patterns, *patterns, phrase_pattern, int(limit)),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def search_vector(
         self, query_vec: np.ndarray, limit: int = 40, candidate_pool: int = 100

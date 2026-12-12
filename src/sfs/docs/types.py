@@ -60,7 +60,7 @@ class DocSearchResult(BaseModel):
     page_count: int
     ocr_pages: int
     score: float
-    match_kind: str  # "hybrid", "keyword", "semantic"
+    match_kind: str  # "filename", "hybrid", "keyword", "semantic"
     snippet: str
     size_bytes: int
     mtime_ns: int

@@ -11,6 +11,7 @@ from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QKeyEvent, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QBoxLayout,
     QFrame,
     QGridLayout,
@@ -38,6 +39,7 @@ from sfs.desktop.preview_popup import (
 from sfs.desktop.workers import (
     IdleModelManager,
     SearchBundle,
+    SearchIntent,
     SearchMode,
     make_qt_search_thread,
     make_qt_thumb_thread,
@@ -202,7 +204,9 @@ class _DocResultRow(_DraggableFileFrame):
         text_col.addWidget(title)
 
         meta_parts = [_short_parent(item.path)]
-        if item.page_count > 1:
+        if item.match_kind == "filename":
+            meta_parts.append("Filename match")
+        elif item.page_count > 1:
             meta_parts.append(f"Page {item.page_num}/{item.page_count}")
         elif item.doc_type == "image_ocr":
             meta_parts.append("OCR scan")
@@ -260,7 +264,8 @@ class _ImageResultRow(_DraggableFileFrame):
         super().__init__(item.path, item, parent)
         self.setProperty("class", "resultRow")
         pct = int(max(0.0, min(1.0, item.similarity)) * 100)
-        self.setAccessibleName(f"Image: {item.filename}, visual match {pct} percent")
+        match_label = "filename match" if item.match_kind == "filename" else f"visual match {pct} percent"
+        self.setAccessibleName(f"Image: {item.filename}, {match_label}")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(10, 8, 12, 8)
@@ -287,7 +292,8 @@ class _ImageResultRow(_DraggableFileFrame):
         title.setMinimumWidth(0)
         text_col.addWidget(title)
 
-        meta_parts = [_short_parent(item.path), f"Visual match {pct}%"]
+        match_text = "Filename match" if item.match_kind == "filename" else f"Visual match {pct}%"
+        meta_parts = [_short_parent(item.path), match_text]
         mtime_str = _format_mtime(item.mtime_ns)
         if mtime_str:
             meta_parts.append(mtime_str)
@@ -341,7 +347,8 @@ class _ImageResultCard(_DraggableFileFrame):
         self.setMaximumWidth(280)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         pct_a11y = int(max(0.0, min(1.0, item.similarity)) * 100)
-        self.setAccessibleName(f"Image card: {item.filename}, visual match {pct_a11y} percent")
+        match_label = "filename match" if item.match_kind == "filename" else f"visual match {pct_a11y} percent"
+        self.setAccessibleName(f"Image card: {item.filename}, {match_label}")
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 10)
@@ -364,7 +371,8 @@ class _ImageResultCard(_DraggableFileFrame):
         lay.addWidget(title)
 
         pct = int(max(0.0, min(1.0, item.similarity)) * 100)
-        meta_txt = f"{_short_parent(item.path)} • {pct}%"
+        match_text = "Filename match" if item.match_kind == "filename" else f"{pct}%"
+        meta_txt = f"{_short_parent(item.path)} • {match_text}"
         meta = QLabel(_elide_middle(meta_txt, 28))
         meta.setProperty("class", "resultMeta")
         meta.setToolTip(meta_txt)
@@ -421,6 +429,7 @@ class FindView(QWidget):
         self.container = container
         self.idle_manager = idle_manager
         self._mode: SearchMode = "all"
+        self._search_intent: SearchIntent = "filename"
         self._layout_mode: ViewLayoutMode = "list"
         self._seq_id: int = 0
         self._active_query: str = ""
@@ -450,22 +459,49 @@ class FindView(QWidget):
         layout.setContentsMargins(24, 18, 24, 18)
         layout.setSpacing(12)
 
+        # --- Search intent ---
+        intent_row = QHBoxLayout()
+        intent_row.setSpacing(8)
+        intent_label = QLabel("I remember:")
+        self._intent_label = intent_label
+        intent_label.setObjectName("SearchIntentLabel")
+        intent_row.addWidget(intent_label)
+        self._intent_group = QButtonGroup(self)
+        self._intent_group.setExclusive(True)
+        self._intent_buttons: dict[SearchIntent, QPushButton] = {}
+        for intent, label in (("filename", "Filename"), ("content", "What was in the file")):
+            button = QPushButton(label)
+            button.setProperty("class", "searchIntentBtn")
+            button.setCheckable(True)
+            button.setChecked(intent == self._search_intent)
+            button.setProperty("active", intent == self._search_intent)
+            button.setAccessibleName(f"Search by {label.lower()}")
+            button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            self._intent_group.addButton(button)
+            self._intent_buttons[intent] = button
+            button.clicked.connect(lambda _checked=False, value=intent: self.set_search_intent(value))
+            intent_row.addWidget(button)
+        intent_row.addStretch(1)
+        layout.addLayout(intent_row)
+
         # --- Search Input Row ---
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
         self._search_input = QLineEdit()
         self._search_input.setObjectName("FindSearchInput")
         self._search_input.setPlaceholderText(
-            'Search documents, OCR scans, or photos by meaning... e.g. "electricity bill", "mountain sunset"'
+            'Search by filename or what was in the file... e.g. "Qatar ID", "electricity bill"'
         )
         self._search_input.textChanged.connect(self._on_text_changed)
         self._search_input.returnPressed.connect(self.run_search_now)
 
         btn_search = QPushButton("Search")
+        self._search_button = btn_search
         btn_search.setProperty("class", "primaryBtn")
         btn_search.clicked.connect(self.run_search_now)
 
         btn_clear = QPushButton("Clear")
+        self._clear_button = btn_clear
         btn_clear.setProperty("class", "secondaryBtn")
         btn_clear.clicked.connect(self.clear_search)
 
@@ -622,6 +658,19 @@ class FindView(QWidget):
         self._sync_panel_visibility()
         self._render_empty_states()
 
+    def set_embedded_home_mode(self) -> None:
+        """Keep the real search results on Home; Home owns the visible query controls."""
+        self.layout().setContentsMargins(0, 0, 0, 0)
+        self.layout().setSpacing(8)
+        for widget in (
+            self._intent_label,
+            *self._intent_buttons.values(),
+            self._search_input,
+            self._search_button,
+            self._clear_button,
+        ):
+            widget.hide()
+
     def _show_banner(self, text: str, *, is_error: bool = False) -> None:
         self._banner_lbl.setText(text)
         self._banner.setProperty("error", is_error)
@@ -636,9 +685,17 @@ class FindView(QWidget):
         self._search_input.setFocus()
         self._search_input.selectAll()
 
-    def set_query_and_search(self, query: str, *, mode: SearchMode | None = None) -> None:
+    def set_query_and_search(
+        self,
+        query: str,
+        *,
+        mode: SearchMode | None = None,
+        intent: SearchIntent | None = None,
+    ) -> None:
         if mode is not None:
             self.set_mode(mode, trigger_search=False)
+        if intent is not None:
+            self.set_search_intent(intent, trigger_search=False)
         self._search_input.blockSignals(True)
         self._search_input.setText(query)
         self._search_input.blockSignals(False)
@@ -653,6 +710,17 @@ class FindView(QWidget):
             btn.style().unpolish(btn)
             btn.style().polish(btn)
         self._sync_panel_visibility()
+        if trigger_search and self._search_input.text().strip():
+            self.run_search_now()
+
+    def set_search_intent(self, intent: SearchIntent, *, trigger_search: bool = True) -> None:
+        self._search_intent = intent
+        for key, button in self._intent_buttons.items():
+            active = key == intent
+            button.setChecked(active)
+            button.setProperty("active", active)
+            button.style().unpolish(button)
+            button.style().polish(button)
         if trigger_search and self._search_input.text().strip():
             self.run_search_now()
 
@@ -732,7 +800,9 @@ class FindView(QWidget):
         self.query_submitted.emit(q)
         self.search_busy_changed.emit(True, f'Searching "{q}"...')
         limit = 16 if self._mode != "all" else 10
-        self._search_thread.submit(q, self._mode, self._seq_id, limit=limit)
+        self._search_thread.submit(
+            q, self._mode, self._seq_id, limit=limit, intent=self._search_intent
+        )
 
     def _on_search_finished(self, bundle: SearchBundle) -> None:
         if bundle.seq_id != self._seq_id:

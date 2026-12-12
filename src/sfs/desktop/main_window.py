@@ -41,9 +41,6 @@ logger = logging.getLogger(__name__)
 
 _PAGE_TITLES: dict[str, str] = {
     "home": "Home",
-    "find": "Find",
-    "docs": "Documents",
-    "images": "Images",
     "collections": "Collections",
     "folders": "Folder Watch",
     "organize": "Organize",
@@ -52,10 +49,7 @@ _PAGE_TITLES: dict[str, str] = {
 # (key, label, fluent icon) grouped into navigation sections; a str entry starts a new labelled group
 _NAV_LAYOUT: list[tuple[str, str, str] | str] = [
     ("home", "Home", "home"),
-    ("find", "Find", "search"),
     "Library",
-    ("docs", "Documents", "document"),
-    ("images", "Images", "image"),
     ("collections", "Collections", "collections"),
     "Manage",
     ("folders", "Folder Watch", "folder_watch"),
@@ -181,15 +175,15 @@ class SmartVaultWindow(QMainWindow):
         self.folders_view.busy_changed.connect(self._on_busy_changed)
 
         self.find_view = FindView(self.container, self.idle_manager)
-        self.find_view.query_submitted.connect(self._on_find_query_submitted)
+        self.find_view.set_embedded_home_mode()
+        self.home_view.set_results_view(self.find_view)
+        self.home_view.search_intent_changed.connect(
+            lambda intent: self.find_view.set_search_intent(intent, trigger_search=False)
+        )
         self.find_view.search_busy_changed.connect(self._on_busy_changed)
 
         self._register_page("home", self.home_view)
         self._register_page("folders", self.folders_view)
-        self._register_page("find", self.find_view)
-        # Documents and Images share FindView configured to their strict isolated mode
-        self._page_widgets["docs"] = self.find_view
-        self._page_widgets["images"] = self.find_view
         self._register_page(
             "collections",
             _PhasePlaceholderView(
@@ -401,6 +395,13 @@ class SmartVaultWindow(QMainWindow):
         self._stack.addWidget(widget)
 
     def navigate_to(self, key: str, *, record_history: bool = True) -> None:
+        # Legacy deep links and shortcuts converge on Home; type filters now live there.
+        if key in ("find", "docs", "images"):
+            if key == "docs":
+                self.find_view.set_mode("documents", trigger_search=bool(self.find_view._search_input.text().strip()))
+            elif key == "images":
+                self.find_view.set_mode("images", trigger_search=bool(self.find_view._search_input.text().strip()))
+            key = "home"
         if key not in self._page_widgets:
             return
         if record_history:
@@ -417,17 +418,6 @@ class SmartVaultWindow(QMainWindow):
 
         if key == "folders":
             self.folders_view.refresh_lists()
-        elif key == "find":
-            self.find_view.set_mode("all", trigger_search=bool(self.find_view._search_input.text().strip()))
-        elif key == "docs":
-            self.find_view.set_layout_mode("list")
-            self.find_view.set_mode("documents", trigger_search=bool(self.find_view._search_input.text().strip()))
-            self.find_view.focus_input()
-        elif key == "images":
-            self.find_view.set_layout_mode("grid")
-            self.find_view.set_mode("images", trigger_search=bool(self.find_view._search_input.text().strip()))
-            self.find_view.focus_input()
-
         for nav_key, (btn, _icon) in self._nav_buttons.items():
             btn.set_active(nav_key == key)
 
@@ -448,24 +438,18 @@ class SmartVaultWindow(QMainWindow):
             self.navigate_to(self._history[self._history_idx], record_history=False)
 
     def _focus_search(self) -> None:
-        if self._current_key not in ("find", "docs", "images"):
-            self.navigate_to("find")
-        self.find_view.focus_input()
+        if self._current_key != "home":
+            self.navigate_to("home")
+        self.home_view.focus_search_input()
 
-    def _on_find_query_submitted(self, query: str) -> None:
+    def _on_search_requested(self, query: str, intent: str = "filename") -> None:
         q = query.strip()
+        self.navigate_to("home")
         if q:
-            self.home_view.record_search(q)
-
-    def _on_search_requested(self, query: str) -> None:
-        q = query.strip()
-        if q:
-            self.home_view.record_search(q)
-        self.navigate_to("find")
-        if q:
-            self.find_view.set_query_and_search(q, mode="all")
+            self.find_view.set_query_and_search(q, intent=intent)
         else:
-            self.find_view.focus_input()
+            self.find_view.clear_search()
+            self.home_view.focus_search_input()
 
     def _on_folders_dropped_on_home(self, folders: list[str]) -> None:
         if not folders:
